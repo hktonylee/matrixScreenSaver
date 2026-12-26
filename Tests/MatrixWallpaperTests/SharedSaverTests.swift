@@ -560,6 +560,16 @@ func sharedSaverTests() {
     let rainTabs = descendants(of: rainWindow.contentView!).compactMap { $0 as? NSTabView }.first!
     let rainTab = rainTabs.tabViewItems.first { $0.label == "Rain" }!
     rainTabs.selectTabViewItem(rainTab)
+    let brightness = buttons(in: rainTab.view!).first {
+        $0.title == "Change brighter characters more often"
+    }
+    check(brightness?.state == .off, "Rain changes uniformly by default")
+    brightness?.performClick(nil)
+    let weighted = MatrixScreenSaverOptions.load(from: defaults)
+    check(
+        weighted.rendererConfiguration().sanitized().brightnessBasedChanges
+            && !weighted.requiresSceneRestart(comparedTo: beforeSpeed),
+        "Brightness-based changes apply immediately without restarting the rain")
     let fallSpeed = descendants(of: rainTab.view!).compactMap { $0 as? NSTextField }.first {
         $0.accessibilityLabel() == "Fall speed"
     }

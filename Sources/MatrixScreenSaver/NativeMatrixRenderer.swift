@@ -82,6 +82,8 @@ final class NativeMatrixRenderer {
         var rainDurationSeconds = 300
         var frameRate = 25.0
         var errorRate = 1.0
+        /// Scales character changes with each cell's brightness before twinkling.
+        var brightnessBasedChanges = false
         var characters = ""
         /// Installed font families used for the rain glyphs. Empty keeps the built-in glyphs and system font.
         var rainFonts: [String] = []
@@ -120,6 +122,7 @@ final class NativeMatrixRenderer {
                     max(frameRate, MatrixRendererLimits.minimumFrameRate),
                     MatrixRendererLimits.maximumFrameRate),
                 errorRate: max(errorRate, MatrixRendererLimits.minimumErrorRate),
+                brightnessBasedChanges: brightnessBasedChanges,
                 characters: characters,
                 rainFonts: rainFonts,
                 rainGlyphSet: rainGlyphSet,
@@ -277,7 +280,8 @@ final class NativeMatrixRenderer {
 
         /// Updates per-cell decay state and optional glyph corruption for the frame.
         mutating func resolveLevels(
-            now: Int, errorRateModulo: Int, glyphProvider: () -> UnicodeScalar
+            now: Int, errorRateModulo: Int, brightnessBasedChanges: Bool,
+            glyphProvider: () -> UnicodeScalar
         ) {
             guard columns > 0, rows > 0 else {
                 return
@@ -299,7 +303,10 @@ final class NativeMatrixRenderer {
                 }
 
                 content[index].currentPower = content[index].power * content[index].stage
-                if errorRateModulo > 0 && Int.random(in: 0..<errorRateModulo) == 0 {
+                let chance = NativeMatrixRenderer.changeProbability(
+                    modulo: errorRateModulo, power: content[index].currentPower,
+                    brightnessBasedChanges: brightnessBasedChanges)
+                if chance > 0 && Double.random(in: 0..<1) < chance {
                     content[index].scalar = glyphProvider()
                 }
                 index += 1
@@ -843,17 +850,14 @@ final class NativeMatrixRenderer {
 
         // Lines continue falling and stamping regardless; only spawning is gated
         let fallSpeed = configuration.rainFallSpeed
-        layers[0].stepThreads(now: now, fallSpeed: fallSpeed, glyphProvider: randomGlyph)
-        layers[0].resolveLevels(
-            now: now, errorRateModulo: errorRateModulo, glyphProvider: randomGlyph)
-
-        layers[1].stepThreads(now: now, fallSpeed: fallSpeed, glyphProvider: randomGlyph)
-        layers[1].resolveLevels(
-            now: now, errorRateModulo: errorRateModulo, glyphProvider: randomGlyph)
-
-        layers[2].stepThreads(now: now, fallSpeed: fallSpeed, glyphProvider: randomGlyph)
-        layers[2].resolveLevels(
-            now: now, errorRateModulo: errorRateModulo, glyphProvider: randomGlyph)
+        let modulo = errorRateModulo
+        for index in layers.indices {
+            layers[index].stepThreads(now: now, fallSpeed: fallSpeed, glyphProvider: randomGlyph)
+            layers[index].resolveLevels(
+                now: now, errorRateModulo: modulo,
+                brightnessBasedChanges: configuration.brightnessBasedChanges,
+                glyphProvider: randomGlyph)
+        }
 
         constructRenderContent()
 
@@ -1648,6 +1652,19 @@ final class NativeMatrixRenderer {
 
     private var decay: Int {
         max(1, Int((Double(Self.baseDecay) * frameRateScale).rounded()))
+    }
+
+    /// Computes the chance of replacing a rain character in one simulation step.
+    ///
+    /// - Parameters:
+    ///   - modulo: Expected steps between changes at the base rate, or zero to disable changes.
+    ///   - power: Remaining brightness after decay, from zero to one.
+    ///   - brightnessBasedChanges: Keeps half-bright cells at the base rate when enabled.
+    /// - Returns: A probability from zero to one.
+    static func changeProbability(modulo: Int, power: Double, brightnessBasedChanges: Bool) -> Double {
+        guard modulo > 0 else { return 0 }
+        let multiplier = brightnessBasedChanges ? 2 * power : 1
+        return min(1, multiplier / Double(modulo))
     }
 
     private var errorRateModulo: Int {

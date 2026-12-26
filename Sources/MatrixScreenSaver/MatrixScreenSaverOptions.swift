@@ -26,6 +26,8 @@ struct MatrixScreenSaverOptions: Equatable {
         static let rainDurationSeconds = "RainDurationSeconds"
         static let frameRate = "FrameRate"
         static let errorRate = "ErrorRate"
+        /// Preference for varying character changes with rain brightness.
+        static let brightnessBasedChanges = "BrightnessBasedChanges"
         static let characters = "Characters"
         /// Defaults key for the selected rain font families.
         static let rainFonts = "RainFonts"
@@ -149,6 +151,8 @@ struct MatrixScreenSaverOptions: Equatable {
     var rainDurationSeconds = defaultRainDurationSeconds
     var frameRate = defaultFrameRate
     var errorRate = defaultErrorRate
+    /// Changes bright characters more frequently as streams fall.
+    var brightnessBasedChanges = false
     var characters = defaultCharacters
     /// Zero or one selected font; the array format preserves existing saved preferences.
     var rainFonts = defaultRainFonts
@@ -197,6 +201,7 @@ struct MatrixScreenSaverOptions: Equatable {
             rainDurationSeconds: rainDurationSeconds,
             frameRate: frameRate,
             errorRate: errorRate,
+            brightnessBasedChanges: brightnessBasedChanges,
             characters: characters,
             rainFonts: Array(rainFonts.prefix(1)),
             rainGlyphSet: rainGlyphSet,
@@ -247,6 +252,7 @@ struct MatrixScreenSaverOptions: Equatable {
                 Self.maximumRainDurationSeconds),
             frameRate: min(max(frameRate, Self.minimumFrameRate), Self.maximumFrameRate),
             errorRate: max(errorRate, Self.minimumErrorRate),
+            brightnessBasedChanges: brightnessBasedChanges,
             characters: {
                 var seen = Set<UnicodeScalar>()
                 return
@@ -297,6 +303,7 @@ struct MatrixScreenSaverOptions: Equatable {
             Keys.rainDurationSeconds: defaultRainDurationSeconds,
             Keys.frameRate: defaultFrameRate,
             Keys.errorRate: defaultErrorRate,
+            Keys.brightnessBasedChanges: false,
             Keys.characters: defaultCharacters,
             Keys.rainFonts: defaultRainFonts,
             Keys.rainGlyphSet: defaultRainGlyphSet.rawValue,
@@ -333,6 +340,7 @@ struct MatrixScreenSaverOptions: Equatable {
             rainDurationSeconds: defaults.integer(forKey: Keys.rainDurationSeconds),
             frameRate: defaults.double(forKey: Keys.frameRate),
             errorRate: defaults.double(forKey: Keys.errorRate),
+            brightnessBasedChanges: defaults.bool(forKey: Keys.brightnessBasedChanges),
             characters: defaults.string(forKey: Keys.characters) ?? defaultCharacters,
             rainFonts: (defaults.array(forKey: Keys.rainFonts) as? [String]) ?? defaultRainFonts,
             rainGlyphSet: RainGlyphSet(rawValue: defaults.string(forKey: Keys.rainGlyphSet) ?? "")
@@ -367,6 +375,7 @@ struct MatrixScreenSaverOptions: Equatable {
         defaults.set(options.rainDurationSeconds, forKey: Keys.rainDurationSeconds)
         defaults.set(options.frameRate, forKey: Keys.frameRate)
         defaults.set(options.errorRate, forKey: Keys.errorRate)
+        defaults.set(options.brightnessBasedChanges, forKey: Keys.brightnessBasedChanges)
         defaults.set(options.characters, forKey: Keys.characters)
         defaults.set(options.rainFonts, forKey: Keys.rainFonts)
         defaults.set(options.rainGlyphSet.rawValue, forKey: Keys.rainGlyphSet)
@@ -415,6 +424,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
             numberSceneCheckbox: \.numberSceneEnabled,
             twinkleCheckbox: \.twinkleEnabled,
             diffuseCheckbox: \.diffuseEnabled,
+            brightnessCheckbox: \.brightnessBasedChanges,
             rainRunForeverCheckbox: \.rainRunForever,
             lockScreenImageCheckbox: \.useMatrixImageForLockScreen,
         ]
@@ -576,6 +586,8 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
         checkboxWithTitle: "Use Matrix Image on Lock Screen", target: nil, action: nil)
     private let frameRateField = NSTextField(string: "")
     private let errorRateField = NSTextField(string: "")
+    private let brightnessCheckbox = NSButton(
+        checkboxWithTitle: "Change brighter characters more often", target: nil, action: nil)
     private let charactersField = NSTextField(string: "")
     /// Clears the saved character override while the Custom preset is selected.
     private let glyphResetButton = NSButton(title: "Reset", target: nil, action: nil)
@@ -644,6 +656,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
         frameRateField.stringValue = Self.format(options.frameRate)
         updateLockScreenImage(enabled: options.useMatrixImageForLockScreen)
         errorRateField.stringValue = Self.format(options.errorRate)
+        brightnessCheckbox.state = options.brightnessBasedChanges ? .on : .off
         charactersField.stringValue = options.characters
         updateRainGlyphControls()
         updateSceneControls()
@@ -903,6 +916,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
                                 title: "Change rate", field: errorRateField,
                                 description:
                                     "How often characters change. 0 keeps each character fixed."),
+                            brightnessCheckbox,
                         ]),
                     makeOptionsGroup(
                         title: "Effects",

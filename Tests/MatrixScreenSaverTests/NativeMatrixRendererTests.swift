@@ -6,6 +6,15 @@ func nativeMatrixRendererTests() {
     rainGlyphPresetTests()
     rainFallSpeedTests()
 
+    let chance = NativeMatrixRenderer.changeProbability
+    ok(chance(20, 0.1, false) == 0.05 && chance(20, 1, false) == 0.05,
+        "Uniform mode ignores brightness")
+    ok(chance(20, 0.125, true) == 0.0125 && chance(20, 0.5, true) == 0.05
+        && chance(20, 1, true) == 0.1, "Changes slow as bright heads fade into tails")
+    ok(chance(0, 1, true) == 0 && chance(20, 0, true) == 0,
+        "Zero change rate or fully faded cells prevent weighted changes")
+    ok(chance(1, 1, true) == 1, "Bright heads change at most once per step")
+
     commandCaptureLifecycleTests()
     customTraceHandoffTests()
     customShellCommandSequenceTests()
