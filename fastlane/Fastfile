@@ -1,0 +1,15 @@
+require "fileutils"
+
+opt_out_usage
+
+desc "Build and sign MatrixScreenSaver.saver with Apple Development"
+lane :build do
+  Dir.chdir(File.expand_path("..", __dir__)) do
+    sh("./build.sh")
+    saver = "build/MatrixScreenSaver.saver"
+    sh("codesign", "--force", "--sign", "Apple Development", saver)
+    sh("codesign", "--verify", "--deep", "--strict", saver)
+    FileUtils.mkdir_p("dist/macos")
+    FileUtils.ln_s(saver, "dist/macos", relative: true, force: true)
+  end
+end

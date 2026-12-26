@@ -78,3 +78,8 @@ fastlane/test_output
 *.temp
 *.tmp
 *~
+
+# Local Fastlane build outputs
+/dist/
+fastlane/README.md
+fastlane/report.xml
