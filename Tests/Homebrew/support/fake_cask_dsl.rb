@@ -13,7 +13,7 @@ end
 # Models only modern run/guard/steps; real sandbox and artifacts have integration coverage.
 class FakeCaskDSL
   Artifact = Struct.new(:source, :target)
-  attr_accessor :fail_quarantine, :fail_selection, :installed
+  attr_accessor :fail_selection, :installed
   attr_reader :artifacts, :commands, :dependencies, :messages, :uninstall_directives
 
   def initialize(root)
@@ -120,9 +120,6 @@ class FakeCaskDSL
         raise "selection failed" if @fail_selection && options[:allow_failure] != true
       end
       @messages.concat(args) if command == "/bin/echo" && options[:print_stdout]
-      if command == "/usr/bin/xattr"
-        raise "quarantine failed" if @fail_quarantine || !Pathname(args.last).directory?
-      end
     end
   end
 

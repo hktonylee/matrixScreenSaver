@@ -43,10 +43,6 @@ class CaskLifecycleTest < TestHarness
     assert_equal "saved options\x00", @prefs.read
     dsl.artifacts.each do |artifact|
       assert_equal "new", (artifact.target/"executable").read
-      quarantine = dsl.commands.find { |cmd, args| cmd == "/usr/bin/xattr" && args.last == artifact.source.to_s }
-      assert quarantine, "missing quarantine removal for #{artifact.source}"
-      assert_equal ["-dr", "com.apple.quarantine", artifact.source.to_s], quarantine[1]
-      assert_equal ["{{staged_path}}/#{artifact.source.basename}"], quarantine[2][:writable_paths]
     end
     assert dsl.messages.any? { |m| m.include?("Open System Settings") }
     assert dsl.messages.any? { |m| m.include?("Open #{dsl.artifacts.first.target} to start Matrix Wallpaper.") }
@@ -67,7 +63,7 @@ class CaskLifecycleTest < TestHarness
     dsl.install
     assert_success(dsl)
     assert_equal({arch: :arm64, macos: :sequoia}, dsl.dependencies)
-    assert dsl.messages.any? { |m| m.include?("Gatekeeper") }
+    refute dsl.commands.any? { |cmd, _| cmd == "/usr/bin/xattr" }
   end
 
   # Initial receipt state must survive Homebrew's post-staging reload.
@@ -141,20 +137,6 @@ class CaskLifecycleTest < TestHarness
     assert_success(dsl)
   end
 
-  def test_quarantine_failure_and_missing_source_abort
-    dsl = definition
-    dsl.fail_quarantine = true
-    assert_raises(RuntimeError) { dsl.install }
-    refute dsl.artifacts.first.target.exist?
-    refute_includes dsl.messages, COFFEE
-    FileUtils.rm_rf(dsl.artifacts.fetch(1).source)
-    dsl.fail_quarantine = false
-    assert_raises(RuntimeError) { dsl.install }
-    assert_equal 2, dsl.commands.count { |cmd, _| cmd == "/usr/bin/xattr" }
-    refute dsl.artifacts.first.target.exist?
-    refute_includes dsl.messages, COFFEE
-  end
-
   # User-only service removal must never ask Homebrew to probe root services.
   def test_no_preference_cleanup_artifact
     dsl = definition
@@ -188,7 +170,7 @@ class CaskLifecycleTest < TestHarness
   def test_missing_app_aborts_before_install_success
     dsl = definition
     FileUtils.remove_entry(dsl.artifacts.first.source)
-    assert_raises(RuntimeError) { dsl.install }
+    assert_raises(Errno::ENOENT) { dsl.install }
     refute dsl.artifacts.any? { |a| a.target.exist? }
     refute_includes dsl.messages, COFFEE
     assert_equal "saved options\x00", @prefs.read

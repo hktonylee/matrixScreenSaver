@@ -7,14 +7,13 @@ See the [project roadmap](plans/2026-11-10-1812-project-roadmap-plan.md) for pla
 - Native Swift/AppKit screen saver bundle
 - Edge-to-edge full-screen saver output, with terminal-style chrome kept in the preview host
 - In-process renderer for `rain-forever` with an optional upstream `number` intro
-- Native **Options…** sheet for Number scene, Twinkle, Diffuse, Character size, Rain density, Frame rate, Error rate, Characters, Fonts, Neo message scene/speed/lines, custom shell commands/playback, and Scan lines
+- Native **Options…** sheet for Number scene, Twinkle, Diffuse, Character size, Rain density, Frame rate, Error rate, Characters, Fonts, Neo message scene/speed/lines, and Scan lines
 - Preview app for fast iteration without reinstalling
 
 ## Repository layout
 
 - `Sources/MatrixScreenSaver/MatrixScreenSaverView.swift` - screen saver view, layout, drawing, and option wiring
 - `Sources/MatrixScreenSaver/NativeMatrixRenderer.swift` - native Matrix scene renderer
-- `Sources/MatrixScreenSaver/CmdCaptureScene.swift` - streams command output into scrolling terminal rows before the full trace program
 - `Sources/MatrixScreenSaver/MatrixScreenSaverOptions.swift` - options model and native configure sheet
 - `Sources/MatrixScreenSaver/TerminalSupport.swift` - small shared terminal types used by the active renderer
 - `Scripts/product-lifecycle.sh` - shared pair installation, rollback, and removal lifecycle
@@ -48,7 +47,19 @@ Cask formatting changes also affect the tap updater's exact structure check.
 Preserve reviewed predecessor hashes in `Scripts/update-homebrew-tap.py` and
 test upgrades in `Tests/Homebrew/tap_update_test.py` when changing the cask layout.
 
-## Build
+## Standalone security audit
+
+`./build.sh` targets arm64 and macOS 15. It compiles an explicit Swift source list, signs locally, verifies the signature and runs `Tests/standalone.sh`. This static check inspects imports, strings and library paths. It cannot prove runtime behavior or establish publisher identity. Direct builds use ad-hoc signing. The optional `make app` Fastlane lane signs the verified bundle with Apple Development and verifies it again. Neither local workflow notarizes the bundle. Respect macOS security prompts.
+
+- **Runtime** — No shell, subprocess, PTY, URL launcher, telemetry, networking client, Keychain or environment lookup in the standalone target. No external plug-ins or runtime downloads. Metal compiles fixed shader source in process. The preview tool separately loads a local bundle and is excluded.
+- **Storage** — ScreenSaverDefaults stores visual settings. Old command keys are never read or cleared. Older builds may still interpret them. Names and messages can appear while locked. The saver reads bundled fonts and local font metadata for the picker, including hidden families. It uses system logging for lifecycle and geometry, with no custom log file.
+- **IPC** — Local display coordination uses a process singleton. Distributed saver-stop notifications only stop rendering. Another sender could interrupt animation. No wallpaper discovery, file mapping or frame exchange in the saver.
+- **Memory** — Core Graphics and Metal use native pixel buffers. The image provider owns the CPU allocation. Glyph atlas copies check dimensions, stride and byte count. Extremely large text, fonts or displays may still cause resource pressure. The host and system font and graphics stacks remain trusted.
+- **Install** — `./install.sh` builds and runs `Scripts/install-saver.sh`. The helper verifies the source and destination, refuses existing targets, and copies only the saver into the current user's Library. It leaves quarantine intact. No registration, cleanup agent, host restart, or automatic selection. If copying fails, inspect the partial destination before retrying.
+- **Separate tools** — Wallpaper, Homebrew, release and preview workflows are outside the standalone path. The wallpaper app can manage login items, exchange frames, launch helpers and change desktop settings. Paired installation can create a cleanup LaunchAgent. Its selector uses PaperSaver. Release automation uses signing credentials and network services. None is needed for the local saver.
+
+## Building both products
+
 
 ```bash
 ./build.sh
@@ -64,7 +75,7 @@ build/Matrix Wallpaper.app
 
 Both build scripts read the current version from `./VERSION` and write it into their bundle metadata.
 
-Local builds and ordinary CI use ad-hoc signing and do not need Apple credentials.
+Direct shell builds and ordinary CI use ad-hoc signing and do not need Apple credentials.
 Only the GitHub release publish job uses Developer ID signing and Apple notarization.
 
 `./build-wallpaper.sh` builds a fresh saver and embeds its recovery archive, lifecycle script, and native installer helper in the app. After explicitly building the saver, use `./build-wallpaper.sh --saver build/MatrixScreenSaver.saver` to reuse those verified bytes. The supplied saver must match `VERSION` in both bundle version fields.
@@ -119,37 +130,9 @@ To launch the built wallpaper app without installing:
 open "build/Matrix Wallpaper.app"
 ```
 
-## Install
+## Optional paired install
 
-```bash
-./install.sh
-```
-
-`install.sh`:
-
-1. rebuilds and validates matching wallpaper and saver bundles
-2. stages both copies, verifies signatures and executable bytes, and retains rollback backups
-3. installs the app in `~/Applications` and the saver in `~/Library/Screen Savers`
-4. registers a per-user cleanup LaunchAgent, then commits both replacements
-5. stops your saver hosts so macOS reloads the updated bundle
-
-After installing:
-
-1. open **System Settings > Wallpaper > Screen saver...**
-2. select **MatrixScreenSaver**
-
-To relaunch the screen saver host manually:
-
-```bash
-open -a ScreenSaverEngine
-```
-
-The compatibility entrypoint also installs both components:
-
-```bash
-./install-wallpaper.sh
-open "$HOME/Applications/Matrix Wallpaper.app"
-```
+`./install-wallpaper.sh` builds and installs both components, registers cleanup and stops saver hosts. Use the standalone instructions above to avoid these operations.
 
 ### Installation lifecycle checks
 
@@ -220,11 +203,7 @@ Unrelated bundles and symlinks at the old path are left alone. The executable re
 
 ## Screen saver synchronization
 
-When MatrixScreenSaver is installed and selected in macOS,
-the wallpaper menu shows **Sync with Screen Saver**. It is checked by default: the saver
-shares the wallpaper's animation. Uncheck it to let the saver animate independently.
-The choice survives app restarts and saver reinstallation; opening the menu refreshes
-installation detection. This does not change visual options or synchronization between monitors.
+The hardened saver synchronizes its own displays and ignores the wallpaper app's **Sync with Screen Saver** setting. The app and its integration tests compile wallpaper sharing code with `-D WALLPAPER`. The standalone saver never requests frames.
 
 If another saver is selected, **Set Matrix Screen Saver** selects Matrix on every display
 and Space. The app runs the bundled `MatrixScreenSaverSelector` helper asynchronously.
@@ -272,16 +251,14 @@ Both controls share one saved preference. Existing saved choices are preserved.
 Turning this off does not restore a previous wallpaper.
 The menu starts with **Pause Animation** and **Stop Wallpaper**.
 **Pause Animation** freezes the visible frame; **Resume Animation** continues the scene.
-Pausing is session-only and does not persist across launches. With **Sync with Screen Saver**
-enabled, the saver temporarily advances the shared scene even while the wallpaper is paused.
-When the saver exits, the wallpaper pauses again at the updated scene.
+Pausing is session-only and does not persist across launches.
 **Stop Wallpaper** and **Quit Matrix Wallpaper** remove the animation windows without setting or restoring a desktop image.
 Ordinary sleep/wake, display changes, and renderer restarts do not rearm an already-completed startup capture.
 A pending startup capture waits for visible characters on every display, skipping empty frames. Further animation ticks do not continuously replace the wallpaper.
 
 ### Optional desktop and lock-screen images
 
-When enabled, updates capture whichever scene is visible: intro messages, command output, the trace program, or rain.
+When enabled, updates capture whichever scene is visible: intro messages, the trace program, or rain.
 Visible text is included in the saved desktop and lock-screen image.
 The shared `UseMatrixImageForLockScreen` preference defaults to true. A saved false value remains an opt-out; the retired `AutomaticWallpaperStills` key is ignored.
 The menu uses a native checkmark. Its toggle updates an open General checkbox without discarding unrelated edits; saving General updates the menu.

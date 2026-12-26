@@ -38,13 +38,12 @@ done
 codesign --verify --deep --strict "$SAVER_BUNDLE"
 mkdir -p "$BUNDLE_DIR/Contents/MacOS" "$BUNDLE_DIR/Contents/Resources"
 
-swiftc -O -module-name MatrixWallpaper \
+swiftc -D WALLPAPER -O -module-name MatrixWallpaper \
   -framework Foundation -framework AppKit -framework ScreenSaver -framework ServiceManagement \
   "$SOURCE_DIR/TerminalSupport.swift" \
   "$SOURCE_DIR/MatrixScreenSaverOptions.swift" \
   "$SOURCE_DIR/Xorshift64.swift" \
   "$SOURCE_DIR/NeoMessageScene.swift" \
-  "$SOURCE_DIR/CmdCaptureScene.swift" \
   "$SOURCE_DIR/MatrixRendererLimits.swift" \
   "$SOURCE_DIR/NativeMatrixRenderer.swift" \
   "$SOURCE_DIR/ScreenSyncCoordinator.swift" \

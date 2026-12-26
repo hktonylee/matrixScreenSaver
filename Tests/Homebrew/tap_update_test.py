@@ -8,12 +8,26 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "Scripts/update-homebrew-tap.py"
 TEMPLATE = (ROOT / "Homebrew/Casks/matrix-screen-saver.rb").read_text()
+# Keep historical migration inputs independent of the current preflight.
+PRE_HARDENING = TEMPLATE.replace("  ]\n\n  # Select on fresh", r'''    { type: :run, command: "/bin/echo",
+      args: ["➡️ Removing staged quarantine bypasses Gatekeeper quarantine checks; " \
+             "this does not make either bundle notarized or Apple-approved."],
+      print_stdout: true },
+    { type: :run, command: "/usr/bin/xattr",
+      args: ["-dr", "com.apple.quarantine", "{{staged_path}}/MatrixScreenSaver.saver"],
+      writable_paths: ["{{staged_path}}/MatrixScreenSaver.saver"] },
+    { type: :run, command: "/usr/bin/xattr",
+      args: ["-dr", "com.apple.quarantine", "{{staged_path}}/MatrixWallpaper.app"],
+      writable_paths: ["{{staged_path}}/MatrixWallpaper.app"] },
+  ]
+
+  # Select on fresh''', 1)
 # Reconstruct the reviewed predecessor that used Homebrew's root-probing directive.
 SUDO_CLEANUP_TEMPLATE = re.sub(
     r"  # The launchctl directive also probes root services.*?\n(?=end\n)",
     '  uninstall launchctl: "dev.patsch.MatrixWallpaper.cleanup",\n'
     '            quit: "dev.patsch.MatrixWallpaper", login_item: "Matrix Wallpaper"\n',
-    TEMPLATE, flags=re.S)
+    PRE_HARDENING, flags=re.S)
 FRESH_ONLY_TEMPLATE = SUDO_CLEANUP_TEMPLATE.replace(
     '  reinstall = Homebrew.running_command_with_args.split[1] == "reinstall"\n', ""
 ).replace(" || reinstall", "").replace(

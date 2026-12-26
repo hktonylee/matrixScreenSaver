@@ -64,14 +64,6 @@ final class NativeMatrixRenderer {
     struct Configuration: Equatable {
         var neoMessageSceneEnabled = true
         var neoMessageSpeedFactor = 1.0
-        var cmdSceneEnabled = false
-        /// Seconds to retain each command's output after exit.
-        var cmdOutputHoldSeconds = 10.0
-        var commands: [String] = []
-        /// Runs every command in list order instead of choosing one per scene entry.
-        var commandsRunInSequence = false
-        /// Shuffles the full sequence deterministically for each shared scene seed.
-        var commandsShuffleSequence = false
         var numberSceneEnabled = true
         var twinkleEnabled = true
         var diffuseEnabled = true
@@ -102,15 +94,6 @@ final class NativeMatrixRenderer {
                 neoMessageSceneEnabled: neoMessageSceneEnabled,
                 neoMessageSpeedFactor: max(
                     neoMessageSpeedFactor, MatrixRendererLimits.minimumNeoMessageSpeedFactor),
-                cmdSceneEnabled: cmdSceneEnabled,
-                cmdOutputHoldSeconds: cmdOutputHoldSeconds.isFinite && cmdOutputHoldSeconds >= 0
-                    ? cmdOutputHoldSeconds : 10,
-                commands:
-                    commands
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty },
-                commandsRunInSequence: commandsRunInSequence,
-                commandsShuffleSequence: commandsShuffleSequence,
                 numberSceneEnabled: numberSceneEnabled,
                 twinkleEnabled: twinkleEnabled,
                 diffuseEnabled: diffuseEnabled,
@@ -131,14 +114,6 @@ final class NativeMatrixRenderer {
                     ? NeoMessageScene.lines(forName: neoMessageName) : neoMessageLines,
                 skipSyncDelay: skipSyncDelay
             )
-        }
-
-        /// Whether the cmd capture scene should actually run this session. Enabling the
-        /// scene with no commands configured would just flash through an empty capture
-        /// with nothing to show, so an empty command list falls straight through to the
-        /// trace program / rain instead.
-        var shouldRunCmdScene: Bool {
-            cmdSceneEnabled && !commands.isEmpty
         }
     }
 
@@ -194,7 +169,6 @@ final class NativeMatrixRenderer {
 
     private enum Scene {
         case neoMessage
-        case cmdCapture
         case numberIntro
         case rainForever
     }
@@ -489,16 +463,6 @@ final class NativeMatrixRenderer {
     }
 
     private var neoScene = NeoMessageScene()
-    private var cmdScene = CmdCaptureScene()
-    /// Index of the command being revealed during sequential playback.
-    private var commandIndex = 0
-    /// The current command's cancellation handle; stopped renderers never own a capture.
-    private var cmdCaptureTask: CmdCaptureTask?
-    /// Results wait for an active frame so suspension cannot consume their display time.
-    private var pendingCmdCaptureOutput: String?
-    /// Last applied live snapshot; unchanged buffers do not rebuild the output rows.
-    private var displayedCmdCaptureOutput: String?
-    private let cmdCaptureQueue = DispatchQueue(label: "dev.patsch.MatrixScreenSaver.cmdCapture")
     private var layers = [Layer(), Layer(), Layer()]
     private var renderCells: [RenderCell] = []
     private var stagingRenderCells: [RenderCell] = []
@@ -515,7 +479,6 @@ final class NativeMatrixRenderer {
     private var rainProducing = true
     private var restartRequested = false
     private var neoSceneDoneRequested = false
-    private var cmdSceneDoneRequested = false
     private var numberSceneDoneRequested = false
     private enum NumberIntroPhase: Equatable {
         case cursorBlink, typingFirstLine, pauseAfterFirst, secondLine, pauseAfterSecond, rain
@@ -582,9 +545,7 @@ final class NativeMatrixRenderer {
         guard dirtyRowCount > 0 else {
             return
         }
-        if let baseAddress = dirtyRows.withUnsafeMutableBufferPointer({ $0.baseAddress }) {
-            baseAddress.update(repeating: false, count: dirtyRows.count)
-        }
+        dirtyRows.withUnsafeMutableBufferPointer { $0.update(repeating: false) }
         dirtyRowCount = 0
     }
 
@@ -621,19 +582,6 @@ final class NativeMatrixRenderer {
     /// Stops the renderer so no more simulation work is produced.
     func stop() {
         running = false
-        cancelCmdCapture()
-    }
-
-    deinit {
-        cmdCaptureTask?.cancel()
-    }
-
-    /// Invalidates both queued execution and results from the previous scene generation.
-    private func cancelCmdCapture() {
-        cmdCaptureTask?.cancel()
-        cmdCaptureTask = nil
-        pendingCmdCaptureOutput = nil
-        displayedCmdCaptureOutput = nil
     }
 
     /// Excludes paused wall-clock time while retaining cells, random state, and scene progress.
@@ -646,7 +594,6 @@ final class NativeMatrixRenderer {
         rainStartTime += duration
         if let start = overrideSceneStartTime { overrideSceneStartTime = start + duration }
         neoScene.shiftTimeline(by: duration)
-        cmdScene.shiftTimeline(by: duration)
     }
 
     /// Returns whether a restart has been requested (by `stepRainFrame()` when
@@ -665,14 +612,6 @@ final class NativeMatrixRenderer {
         return neoSceneDoneRequested
     }
 
-    /// Returns whether the cmd capture scene has completed, then clears the flag.
-    /// The View uses this to coordinate the scene transition across all displays
-    /// via the ``ScreenSyncCoordinator``.
-    func consumeCmdSceneDone() -> Bool {
-        defer { cmdSceneDoneRequested = false }
-        return cmdSceneDoneRequested
-    }
-
     /// Returns whether the Number scene has completed, then clears the flag.
     /// The View uses this to coordinate the scene transition across all displays
     /// via the ``ScreenSyncCoordinator``.
@@ -687,8 +626,6 @@ final class NativeMatrixRenderer {
         switch activeScene {
         case .neoMessage:
             transitionFromNeoMessage()
-        case .cmdCapture:
-            transitionFromCmdCapture()
         case .numberIntro:
             beginRainScene()
         case .rainForever:
@@ -756,14 +693,6 @@ final class NativeMatrixRenderer {
             columns > 0 && rows > 0
             && (previousConfiguration.neoMessageSceneEnabled
                 != sanitizedConfiguration.neoMessageSceneEnabled
-                || previousConfiguration.cmdSceneEnabled != sanitizedConfiguration.cmdSceneEnabled
-                || previousConfiguration.cmdOutputHoldSeconds
-                    != sanitizedConfiguration.cmdOutputHoldSeconds
-                || previousConfiguration.commands != sanitizedConfiguration.commands
-                || previousConfiguration.commandsRunInSequence
-                    != sanitizedConfiguration.commandsRunInSequence
-                || previousConfiguration.commandsShuffleSequence
-                    != sanitizedConfiguration.commandsShuffleSequence
                 || previousConfiguration.numberSceneEnabled
                     != sanitizedConfiguration.numberSceneEnabled
                 || previousConfiguration.neoMessageLines != sanitizedConfiguration.neoMessageLines)
@@ -812,8 +741,6 @@ final class NativeMatrixRenderer {
         switch activeScene {
         case .neoMessage:
             stepNeoMessageFrame()
-        case .cmdCapture:
-            stepCmdCaptureFrame()
         case .numberIntro:
             stepNumberIntroScene()
         case .rainForever:
@@ -906,9 +833,8 @@ final class NativeMatrixRenderer {
         return blackoutRounds
     }
 
-    /// Initializes full trace content; custom playback supplies a fresh clock without changing shared content.
-    /// - Parameter playbackAnchor: Trace playback start after custom output, or the original Neo-only anchor.
-    private func initNumberIntroScene(playbackAnchor: TimeInterval? = nil) {
+    /// Anchors trace playback to the shared intro timeline.
+    private func initNumberIntroScene() {
         numberSceneRNG = Xorshift64(seed: sceneSeed &+ 2)
 
         // Anchor: sceneStartTime + however long the Neo scene takes at the configured speed.
@@ -917,7 +843,7 @@ final class NativeMatrixRenderer {
             configuration.neoMessageSceneEnabled
             ? neoScene.scheduledDuration
             : 0
-        numberIntroAnchor = playbackAnchor ?? (sceneStartTime + neoWallDuration)
+        numberIntroAnchor = sceneStartTime + neoWallDuration
 
         let cursorBlinkEnd =
             Double(Self.numberIntroCursorBlinkCount * 2) * Self.numberIntroCursorBlinkPeriod
@@ -1227,16 +1153,6 @@ final class NativeMatrixRenderer {
         return max(1, quantizedLevel(for: fractional, upperBound: levelCount - 1))
     }
 
-    /// Decorrelates a seed via the splitmix64 finalizer, so seeds that are numerically
-    /// close (e.g. derived from consecutive whole-second timestamps) still produce
-    /// well-distributed ``Xorshift64`` output from their very first draw.
-    static func mixSeed(_ x: UInt64) -> UInt64 {
-        var z = x &+ 0x9E37_79B9_7F4A_7C15
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
-
     /// Returns cumulative character-appear times for natural-feeling typing.
     /// Adds random per-character variation, longer pauses at punctuation, and
     /// rare hesitations. All timings are in seconds.
@@ -1289,9 +1205,7 @@ final class NativeMatrixRenderer {
 
     /// Moves from the Neo message scene to the next scene in the sequence.
     private func transitionFromNeoMessage() {
-        if configuration.shouldRunCmdScene {
-            beginCmdCaptureScene()
-        } else if configuration.numberSceneEnabled {
+        if configuration.numberSceneEnabled {
             activeScene = .numberIntro
             initNumberIntroScene()
         } else {
@@ -1300,120 +1214,9 @@ final class NativeMatrixRenderer {
         }
     }
 
-    /// Starts full trace typing after custom messages clear, excluding capture runtime from its clock.
-    private func transitionFromCmdCapture() {
-        if configuration.numberSceneEnabled {
-            activeScene = .numberIntro
-            initNumberIntroScene(playbackAnchor: Date.timeIntervalSinceReferenceDate)
-        } else {
-            beginRainScene()
-            stepRainFrame()
-        }
-    }
-
-    private func beginCmdCaptureScene() {
-        activeScene = .cmdCapture
-        guard running else { return }
-        cancelCmdCapture()
-        for i in renderCells.indices { renderCells[i] = Self.blankRenderCell }
-        for i in visibleCountByRow.indices { visibleCountByRow[i] = 0 }
-        markAllRowsDirty()
-
-        // Recreate the same selection/order on every display and command in this cycle.
-        // sceneSeed only changes by a few seconds between consecutive launches, and
-        // Xorshift64's first output is poorly mixed for numerically close seeds, so the
-        // seed is passed through a splitmix64-style finalizer first to decorrelate it.
-        var commandPickerRNG = Xorshift64(seed: Self.mixSeed(sceneSeed &+ 5))
-        let commands =
-            configuration.commandsShuffleSequence && configuration.commandsRunInSequence
-            ? configuration.commands.shuffled(using: &commandPickerRNG) : configuration.commands
-        let command =
-            configuration.commandsRunInSequence
-            ? commands[commandIndex]
-            : commands.randomElement(using: &commandPickerRNG) ?? ""
-
-        let playbackAnchor =
-            commandIndex == 0
-            ? sceneStartTime
-                + (configuration.neoMessageSceneEnabled ? neoScene.scheduledDuration : 0)
-            : Date.timeIntervalSinceReferenceDate
-        cmdScene.reset(
-            startTime: playbackAnchor, command: command,
-            speedFactor: configuration.neoMessageSpeedFactor,
-            seed: sceneSeed &+ UInt64(commandIndex) &+ 5,
-            holdDuration: configuration.cmdOutputHoldSeconds,
-            size: TerminalSize(
-                columns: columns - Self.numberIntroMargin * 2,
-                rows: rows - Self.numberIntroMargin * 2))
-    }
-
-    private func launchCmdCapture() {
-        let task = CmdCaptureTask()
-        cmdCaptureTask = task
-        let command = cmdScene.command
-        let size = TerminalSize(
-            columns: max(columns - Self.numberIntroMargin * 2, 1),
-            rows: max(rows - Self.numberIntroMargin * 2, 1))
-        cmdCaptureQueue.async { [weak self] in
-            let output = task.captureOutput(command: command, timeout: nil, size: size)
-            DispatchQueue.main.async {
-                guard let self, self.running, self.cmdCaptureTask === task else { return }
-                self.pendingCmdCaptureOutput = output
-            }
-        }
-    }
-
-    /// Advances the cmd capture scene by one simulation step.
-    private func stepCmdCaptureFrame() {
-        let now = Date.timeIntervalSinceReferenceDate
-        if let output = pendingCmdCaptureOutput {
-            pendingCmdCaptureOutput = nil
-            let m = Self.numberIntroMargin
-            cmdScene.receiveCapture(
-                output, maxLines: max(rows - m * 2, 1),
-                maxColumns: max(columns - m * 2, 1), now: now)
-        } else if let output = cmdCaptureTask?.outputSnapshot, output != displayedCmdCaptureOutput {
-            displayedCmdCaptureOutput = output
-            let m = Self.numberIntroMargin
-            cmdScene.receiveCapture(
-                output, maxLines: max(rows - m * 2, 1),
-                maxColumns: max(columns - m * 2, 1), now: now, isComplete: false)
-        }
-        cmdScene.advance(now: now)
-        if cmdScene.phase == .launching && cmdCaptureTask == nil { launchCmdCapture() }
-        let state = cmdScene.renderState
-        let m = Self.numberIntroMargin
-        for row in m..<max(m, rows - m) {
-            let index = row - m
-            let line = index < state.lines.count ? state.lines[index] : ""
-            let commandIsTyping = cmdScene.phase == .typingCommand || cmdScene.phase == .launching
-            setRow(
-                row, text: line,
-                showCursor: state.cursorVisible && index == state.lines.count - 1
-                    && (!commandIsTyping || line.unicodeScalars.count < columns - m * 2))
-        }
-        if cmdScene.phase == .done {
-            if configuration.commandsRunInSequence
-                && commandIndex + 1 < configuration.commands.count
-            {
-                commandIndex += 1
-                beginCmdCaptureScene()
-                return
-            }
-            if configuration.skipSyncDelay {
-                transitionFromCmdCapture()
-            } else {
-                cmdSceneDoneRequested = true
-            }
-        }
-    }
-
     /// Chooses and initializes the first scene for the current session.
     private func beginSceneSequence() {
-        cancelCmdCapture()
-        commandIndex = 0
         neoSceneDoneRequested = false
-        cmdSceneDoneRequested = false
         numberSceneDoneRequested = false
         now = 100
         frameIndex = 0
@@ -1438,8 +1241,6 @@ final class NativeMatrixRenderer {
         guard columns > 0, rows > 0 else {
             if configuration.neoMessageSceneEnabled {
                 activeScene = .neoMessage
-            } else if configuration.shouldRunCmdScene {
-                activeScene = .cmdCapture
             } else if configuration.numberSceneEnabled {
                 activeScene = .numberIntro
             } else {
@@ -1457,8 +1258,6 @@ final class NativeMatrixRenderer {
             for i in renderCells.indices { renderCells[i] = Self.blankRenderCell }
             for i in visibleCountByRow.indices { visibleCountByRow[i] = 0 }
             markAllRowsDirty()
-        } else if configuration.shouldRunCmdScene {
-            beginCmdCaptureScene()
         } else if configuration.numberSceneEnabled {
             activeScene = .numberIntro
             initNumberIntroScene()
@@ -1520,10 +1319,8 @@ final class NativeMatrixRenderer {
         let layer2 = layers[2].content
         let levelCount = levelColors.count
         let diffuseEnabled = configuration.diffuseEnabled
-        if diffuseEnabled,
-            let baseAddress = diffuseLevels.withUnsafeMutableBufferPointer({ $0.baseAddress })
-        {
-            baseAddress.update(repeating: 0.0, count: diffuseLevels.count)
+        if diffuseEnabled {
+            diffuseLevels.withUnsafeMutableBufferPointer { $0.update(repeating: 0.0) }
         }
 
         var row = 0
@@ -1671,8 +1468,8 @@ final class NativeMatrixRenderer {
         guard configuration.errorRate > 0 else {
             return 0
         }
-        return max(
-            1, Int((Self.baseErrorRateModulo * frameRateScale / configuration.errorRate).rounded()))
+        let modulo = (Self.baseErrorRateModulo * frameRateScale / configuration.errorRate).rounded()
+        return modulo < Double(Int.max) ? max(1, Int(modulo)) : 0
     }
 
     private var twinkleAmount: Double {
@@ -1736,8 +1533,8 @@ final class NativeMatrixRenderer {
     private func prepareDirtyRows() {
         if dirtyRows.count != rows {
             dirtyRows = Array(repeating: false, count: rows)
-        } else if let baseAddress = dirtyRows.withUnsafeMutableBufferPointer({ $0.baseAddress }) {
-            baseAddress.update(repeating: false, count: dirtyRows.count)
+        } else {
+            dirtyRows.withUnsafeMutableBufferPointer { $0.update(repeating: false) }
         }
         dirtyRowCount = 0
     }
@@ -1755,8 +1552,8 @@ final class NativeMatrixRenderer {
     private func markAllRowsDirty() {
         if dirtyRows.count != rows {
             dirtyRows = Array(repeating: true, count: rows)
-        } else if let baseAddress = dirtyRows.withUnsafeMutableBufferPointer({ $0.baseAddress }) {
-            baseAddress.update(repeating: true, count: dirtyRows.count)
+        } else {
+            dirtyRows.withUnsafeMutableBufferPointer { $0.update(repeating: true) }
         }
         dirtyRowCount = rows
     }
@@ -1900,10 +1697,10 @@ enum RainFontCatalog {
     /// Modification dates avoid reparsing font files on every menu click.
     private static var fontFileInventory: [URL: Date]?
 
-    /// Discovers font metadata in the standard system, local, network, and user font folders.
+    /// Discovers font metadata in the standard system, local, and user font folders.
     private static func refreshHiddenFonts() {
         let manager = FileManager.default
-        let roots = manager.urls(for: .libraryDirectory, in: .allDomainsMask).map {
+        let roots = manager.urls(for: .libraryDirectory, in: [.systemDomainMask, .localDomainMask, .userDomainMask]).map {
             $0.appendingPathComponent("Fonts")
         }
         let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey]

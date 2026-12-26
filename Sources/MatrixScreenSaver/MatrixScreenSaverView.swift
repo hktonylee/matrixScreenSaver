@@ -47,6 +47,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
     /// Lets the wallpaper's sole animation session continue while a saver covers its windows.
     var rendersWallpaperWhileHidden = false
 
+    #if WALLPAPER
     private var wallpaperFrameReader: WallpaperFrameReader?
     private var sharedWallpaperImage: CGImage?
     private var sharedFrameBuffer: SharedWallpaperFrame?
@@ -63,10 +64,13 @@ final class MatrixScreenSaverView: ScreenSaverView {
     private var wallpaperGPUAttempted = false
     /// Visual edits must publish even when the next simulation tick changes no cells.
     private var wallpaperFrameNeedsRedraw = true
+    #endif
     /// Keeps independent producer-loss playback independent across later option edits.
     private var nativePlaybackSynchronized = false
+    #if WALLPAPER
     /// Brief discovery precedes standalone startup so a warm wallpaper does not replay the intro.
     private var awaitingWallpaperUntil: TimeInterval?
+    #endif
     private var terminalSize: TerminalSize?
     private var hasLoggedFirstDraw = false
     private var geometrySyncInProgress = false
@@ -108,7 +112,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
     private var colorCache: [TerminalColor: NSColor] = [:]
     private var nativeRegularGlyphsByLevel: [[UnicodeScalar: CGImage]] = []
     private var nativeBoldGlyphsByLevel: [[UnicodeScalar: CGImage]] = []
-    /// Text from commands and names need not belong to the configured rain alphabet.
+    /// Intro text may contain glyphs outside the rain alphabet.
     private struct SupplementalGlyphKey: Hashable {
         let scalar: UnicodeScalar
         let level: Int
@@ -132,7 +136,6 @@ final class MatrixScreenSaverView: ScreenSaverView {
     /// Inputs used by the current regular and bold rasters.
     private var nativeGlyphCacheKey: GlyphCacheKey?
     private var nativeDiffuseColorsByLevel: [CGColor] = []
-    private var nativeFrameBuffer: UnsafeMutableRawPointer?
     private var nativeFrameContext: CGContext?
     private var nativeFrameImage: CGImage?
     private var glyphRasterizer: MetalGlyphRasterizer?
@@ -146,7 +149,6 @@ final class MatrixScreenSaverView: ScreenSaverView {
     private var optionsSheetController: MatrixScreenSaverOptionsSheetController?
     private var hostWindowObservers: [NSObjectProtocol] = []
     private var screenSaverLifecycleObservers: [NSObjectProtocol] = []
-    private let debugIdentifier = String(UUID().uuidString.prefix(8))
     private var showsWindowChrome: Bool { isPreview }
 
     /// Multi-screen sync is only needed when running inside ScreenSaverEngine
@@ -224,7 +226,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
     /// Stops animation work when the saver is detached from its superview.
     override func viewWillMove(toSuperview newSuperview: NSView?) {
         if newSuperview == nil {
-            handleHostDetachment(reason: "superview-detach")
+            handleHostDetachment()
         }
         super.viewWillMove(toSuperview: newSuperview)
     }
@@ -239,7 +241,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
     /// Tears down host-window observation when the saver leaves a window.
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
-            handleHostDetachment(reason: "window-detach")
+            handleHostDetachment()
         }
         if window !== newWindow {
             stopObservingHostWindow()
@@ -257,11 +259,13 @@ final class MatrixScreenSaverView: ScreenSaverView {
             saverOptions = Self.loadSaverOptions()
         }
         shouldReloadOptionsOnStart = true
+        #if WALLPAPER
         wallpaperFrameReader =
             !isWallpaperHost && !isPreview && Self.isRunningInScreenSaverEngine
             ? WallpaperFrameReader() : nil
+        #endif
         NSLog("MatrixScreenSaver startAnimation bounds=%@", NSStringFromRect(bounds))
-        appendDebugLog("[\(debugIdentifier)] startAnimation bounds=\(NSStringFromRect(bounds))")
+        #if WALLPAPER
         if let wallpaperFrameReader {
             nativeRenderer.stop()
             awaitingWallpaperUntil = ProcessInfo.processInfo.systemUptime + 1
@@ -270,6 +274,9 @@ final class MatrixScreenSaverView: ScreenSaverView {
         } else {
             startNativeRenderer(synchronize: !isPreview && isWallpaperHost)
         }
+        #else
+        startNativeRenderer(synchronize: !isPreview && Self.isRunningInScreenSaverEngine)
+        #endif
     }
 
     /// Starts coordinated standalone playback, or an immediate fallback after a lost producer.
@@ -310,15 +317,16 @@ final class MatrixScreenSaverView: ScreenSaverView {
         pendingSync = false
         pendingRestart = false
         pendingSceneAdvance = false
+        #if WALLPAPER
         wallpaperFrameReader = nil
         sharedWallpaperImage = nil
         awaitingWallpaperUntil = nil
+        #endif
         nativeRenderer.stop()
         ScreenSyncCoordinator.shared.unregister(ObjectIdentifier(self))
         releaseRenderingResources()
         if wasActive {
             NSLog("MatrixScreenSaver stopAnimation")
-            appendDebugLog("[\(debugIdentifier)] stopAnimation")
         }
         super.stopAnimation()
     }
@@ -336,12 +344,13 @@ final class MatrixScreenSaverView: ScreenSaverView {
             if firstHiddenFrameTime == 0 {
                 firstHiddenFrameTime = now
             } else if now - firstHiddenFrameTime >= Self.hiddenFrameToleranceSeconds {
-                handleHostDetachment(reason: "window-hidden")
+                handleHostDetachment()
             }
             return
         }
         firstHiddenFrameTime = 0
 
+        #if WALLPAPER
         if let wallpaperFrameReader {
             if let frame = wallpaperFrameReader.frame(
                 displayID: UInt32(displaySeed), pointSize: bounds.size)
@@ -368,6 +377,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
                 startNativeRenderer(synchronize: true)
             }
         }
+        #endif
 
         // While waiting for multi-screen sync (either initial startup or rain restart),
         // poll the coordinator each frame. Once a shared start time is available,
@@ -379,9 +389,11 @@ final class MatrixScreenSaverView: ScreenSaverView {
             } else {
                 startTime = ScreenSyncCoordinator.shared.resolvedStartTime()
             }
-            // Neo waits internally, but custom commands and rain start as soon as the renderer does.
+            // Neo waits internally, but trace and rain start as soon as the renderer does.
             guard let time = startTime, Date.timeIntervalSinceReferenceDate >= time else {
+                #if WALLPAPER
                 sharedFrameBuffer?.refresh()
+                #endif
                 return
             }
             nativeRenderer.overrideSceneContentStartTime =
@@ -404,7 +416,9 @@ final class MatrixScreenSaverView: ScreenSaverView {
         // each frame. Once all displays are ready, advance to the next scene.
         if pendingSceneAdvance {
             guard ScreenSyncCoordinator.shared.resolvedPhaseAdvanceTime() != nil else {
+                #if WALLPAPER
                 sharedFrameBuffer?.refresh()
+                #endif
                 return
             }
             pendingSceneAdvance = false
@@ -418,7 +432,9 @@ final class MatrixScreenSaverView: ScreenSaverView {
         if advanced {
             needsDisplay = true
         }
+        #if WALLPAPER
         publishWallpaperFrame(redraw: advanced)
+        #endif
 
         // After advance, check if the renderer has requested a restart
         if nativeRenderer.consumeRestartRequest() {
@@ -432,10 +448,6 @@ final class MatrixScreenSaverView: ScreenSaverView {
             ScreenSyncCoordinator.shared.requestPhaseAdvance(ObjectIdentifier(self))
             pendingSceneAdvance = true
             NSLog("MatrixScreenSaver Neo scene complete — requesting phase advance")
-        } else if nativeRenderer.consumeCmdSceneDone() {
-            ScreenSyncCoordinator.shared.requestPhaseAdvance(ObjectIdentifier(self))
-            pendingSceneAdvance = true
-            NSLog("MatrixScreenSaver cmd capture scene complete — requesting phase advance")
         } else if nativeRenderer.consumeNumberSceneDone() {
             ScreenSyncCoordinator.shared.requestPhaseAdvance(ObjectIdentifier(self))
             pendingSceneAdvance = true
@@ -445,7 +457,6 @@ final class MatrixScreenSaverView: ScreenSaverView {
 
     /// Releases renderer resources when the saver view is torn down.
     deinit {
-        appendDebugLog("[\(debugIdentifier)] deinit")
         animationActive = false
         nativeRenderer.stop()
         ScreenSyncCoordinator.shared.unregister(ObjectIdentifier(self))
@@ -454,6 +465,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
 
     /// Paints the full terminal-window scene for the current frame.
     override func draw(_ dirtyRect: NSRect) {
+        #if WALLPAPER
         if let image = sharedWallpaperImage ?? publishedWallpaperImage {
             NSGraphicsContext.current?.cgContext.draw(image, in: bounds)
             return
@@ -463,6 +475,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
             bounds.fill()
             return
         }
+        #endif
         drawScene()
     }
 
@@ -486,8 +499,6 @@ final class MatrixScreenSaverView: ScreenSaverView {
         autoresizingMask = [.width, .height]
         translatesAutoresizingMaskIntoConstraints = true
         NSLog("MatrixScreenSaver init frame=%@ preview=%d", NSStringFromRect(frame), isPreview)
-        appendDebugLog(
-            "[\(debugIdentifier)] init frame=\(NSStringFromRect(frame)) preview=\(isPreview)")
         saverOptions = Self.loadSaverOptions()
         applySaverOptions(saverOptions, persist: false, restartAnimation: false)
         shouldReloadOptionsOnStart = true
@@ -545,24 +556,25 @@ final class MatrixScreenSaverView: ScreenSaverView {
             NSLog(
                 "MatrixScreenSaver layout columns=%d rows=%d bounds=%@", nextSize.columns,
                 nextSize.rows, NSStringFromRect(bounds))
-            appendDebugLog(
-                "[\(debugIdentifier)] layout columns=\(nextSize.columns) rows=\(nextSize.rows) bounds=\(NSStringFromRect(bounds)) terminalRect=\(NSStringFromRect(terminalRect))"
-            )
             nativeRenderer.resize(to: nextSize)
         }
 
         markDisplayDirty()
+        #if WALLPAPER
         if sharedFrameBuffer != nil { _ = shareWallpaperFrames() }
+        #endif
     }
 
     /// Marks the saver view as needing display on the next run-loop turn.
     private func markDisplayDirty() {
+        #if WALLPAPER
         wallpaperSceneBase = nil
         wallpaperScanLines = nil
         wallpaperCompositor = nil
         wallpaperCursor = nil
         wallpaperGPUAttempted = false
         wallpaperFrameNeedsRedraw = true
+        #endif
         needsDisplay = true
     }
 
@@ -570,12 +582,13 @@ final class MatrixScreenSaverView: ScreenSaverView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         markDisplayDirty()
+        #if WALLPAPER
         if sharedFrameBuffer != nil { _ = shareWallpaperFrames() }
+        #endif
     }
 
     /// Stops animation and frees resources once the host is no longer visible.
-    private func handleHostDetachment(reason: String) {
-        appendDebugLog("[\(debugIdentifier)] \(reason)")
+    private func handleHostDetachment() {
         if animationActive {
             stopAnimation()
         } else {
@@ -608,7 +621,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
                     return
                 }
                 if !window.isVisible && !self.isWallpaperHost {
-                    self.handleHostDetachment(reason: "window-hidden")
+                    self.handleHostDetachment()
                 }
             },
             notificationCenter.addObserver(
@@ -616,14 +629,14 @@ final class MatrixScreenSaverView: ScreenSaverView {
                 object: window,
                 queue: nil
             ) { [weak self] _ in
-                self?.handleHostDetachment(reason: "window-close")
+                self?.handleHostDetachment()
             },
             notificationCenter.addObserver(
                 forName: NSWindow.didMiniaturizeNotification,
                 object: window,
                 queue: nil
             ) { [weak self] _ in
-                self?.handleHostDetachment(reason: "window-miniaturize")
+                self?.handleHostDetachment()
             },
         ]
     }
@@ -655,7 +668,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
                 guard let self, self.animationActive else {
                     return
                 }
-                self.handleHostDetachment(reason: "screensaver-willstop")
+                self.handleHostDetachment()
             },
             center.addObserver(
                 forName: Self.screenSaverDidStopNotification,
@@ -665,7 +678,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
                 guard let self, self.animationActive else {
                     return
                 }
-                self.handleHostDetachment(reason: "screensaver-didstop")
+                self.handleHostDetachment()
             },
         ]
     }
@@ -684,7 +697,9 @@ final class MatrixScreenSaverView: ScreenSaverView {
 
     /// Releases transient rendering caches and host observation state.
     private func releaseRenderingResources() {
+        #if WALLPAPER
         stopSharingWallpaperFrames()
+        #endif
         stopObservingHostWindow()
         stopObservingScreenSaverLifecycle()
         releaseNativeFrameResources()
@@ -853,20 +868,30 @@ final class MatrixScreenSaverView: ScreenSaverView {
         let terminalPath = NSBezierPath(
             roundedRect: terminalRect,
             xRadius: Self.terminalCornerRadius, yRadius: Self.terminalCornerRadius)
+        #if WALLPAPER
         if sharedFrameBuffer == nil { terminalPath.addClip() }
+        #else
+        terminalPath.addClip()
+        #endif
         drawNativeTerminal(localTerminalSize)
+        #if WALLPAPER
         if sharedFrameBuffer != nil { terminalPath.addClip() }
+        #endif
 
         drawNativeCursor()
 
         NSGraphicsContext.restoreGraphicsState()
 
         if saverOptions.scanLinesIntensity > 0 {
+            #if WALLPAPER
             if let wallpaperScanLines {
                 NSGraphicsContext.current?.cgContext.draw(wallpaperScanLines, in: bounds)
             } else {
                 drawScanLines()
             }
+            #else
+            drawScanLines()
+            #endif
         }
     }
 
@@ -1027,6 +1052,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
         context.saveGState()
         context.interpolationQuality = .none
         context.setAlpha(1.0)
+        #if WALLPAPER
         if sharedFrameBuffer != nil {
             // Only the edge bands need the expensive rounded coverage mask.
             let radius = min(Self.terminalCornerRadius, terminalRect.height / 2)
@@ -1050,6 +1076,9 @@ final class MatrixScreenSaverView: ScreenSaverView {
         } else {
             context.draw(image, in: drawRect)
         }
+        #else
+        context.draw(image, in: drawRect)
+        #endif
         context.restoreGState()
     }
 
@@ -1219,7 +1248,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
         guard let image = makeNativeGlyphImage(for: cell.scalar, attributes: attributes) else {
             return nil
         }
-        // Bound cached text across command restarts, not just within a single capture.
+        // Bound cached glyphs across intro edits.
         if nativeSupplementalGlyphs.count >= 256 {
             nativeSupplementalGlyphs.removeAll(keepingCapacity: true)
         }
@@ -1247,18 +1276,20 @@ final class MatrixScreenSaverView: ScreenSaverView {
         )
         buffer.initializeMemory(as: UInt8.self, repeating: 0, count: bufferSize)
 
+        // Core Graphics can retain the image beyond the view's next layout.
+        guard let provider = CGDataProvider(
+            dataInfo: nil, data: buffer, size: bufferSize,
+            releaseData: { _, bytes, _ in UnsafeMutableRawPointer(mutating: bytes).deallocate() }
+        ) else {
+            buffer.deallocate()
+            return
+        }
         guard
             let frameContext = makeNativeBitmapContext(
                 width: frameWidth,
                 height: frameHeight,
                 data: buffer,
                 bytesPerRow: bytesPerRow
-            ),
-            let provider = CGDataProvider(
-                dataInfo: nil,
-                data: buffer,
-                size: bufferSize,
-                releaseData: { _, _, _ in }
             ),
             let frameImage = CGImage(
                 width: frameWidth,
@@ -1273,12 +1304,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
                 shouldInterpolate: false,
                 intent: .defaultIntent
             )
-        else {
-            buffer.deallocate()
-            return
-        }
-
-        nativeFrameBuffer = buffer
+        else { return }
         nativeFrameContext = frameContext
         nativeFrameImage = frameImage
         nativeFrameSize = frameSize
@@ -1288,10 +1314,6 @@ final class MatrixScreenSaverView: ScreenSaverView {
     private func releaseNativeFrameResources() {
         nativeFrameContext = nil
         nativeFrameImage = nil
-        if let nativeFrameBuffer {
-            nativeFrameBuffer.deallocate()
-            self.nativeFrameBuffer = nil
-        }
         gpuTerminalImage = nil
         nativeFrameSize = .zero
     }
@@ -1373,6 +1395,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
         applySaverOptions(options, persist: true, restartAnimation: animationActive && restart)
     }
 
+    #if WALLPAPER
     /// Applies host-persisted rendering options without resetting a coordinated wallpaper session.
     ///
     /// - Parameter options: Visual options that do not require a grid or scene rebuild.
@@ -1609,6 +1632,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
         wallpaperAnimationPaused = false
         super.startAnimation()
     }
+    #endif
 
     /// Applies options to the live saver and optionally persists or restarts it.
     private func applySaverOptions(
@@ -1732,40 +1756,5 @@ final class MatrixScreenSaverView: ScreenSaverView {
 
         return (widthDelta / max(targetSize.width, 1)) > 0.05
             || (heightDelta / max(targetSize.height, 1)) > 0.05
-    }
-}
-
-private let debugLogQueue = DispatchQueue(label: "MatrixScreenSaver.debug.log")
-
-/// Appends a timestamped line to the saver debug log file.
-func appendDebugLog(_ message: String) {
-    let timestamp = ISO8601DateFormatter().string(from: Date())
-    let line = "\(timestamp) \(message)\n"
-    let logURL = URL(fileURLWithPath: NSHomeDirectory())
-        .appendingPathComponent("Library/Logs/MatrixScreenSaver-debug.log")
-
-    debugLogQueue.async {
-        do {
-            try FileManager.default.createDirectory(
-                at: logURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-
-            if !FileManager.default.fileExists(atPath: logURL.path) {
-                try line.write(to: logURL, atomically: true, encoding: .utf8)
-                return
-            }
-
-            guard let handle = FileHandle(forWritingAtPath: logURL.path) else {
-                NSLog("MatrixScreenSaver debug log open failed at %@", logURL.path)
-                return
-            }
-
-            defer { handle.closeFile() }
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
-        } catch {
-            NSLog("MatrixScreenSaver debug log write failed: %@", error.localizedDescription)
-        }
     }
 }

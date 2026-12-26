@@ -177,7 +177,7 @@ def verify_target(version, targets: TARGETS)
     executable = target.extname == ".app" ? "MatrixWallpaper" : "MatrixScreenSaver"
     [target, target/"Contents/MacOS"/executable].each do |path|
       result = SystemCommand.run("/usr/bin/xattr", args: ["-p", "com.apple.quarantine", path.to_s], print_stderr: false)
-      check(!result.success?, "Quarantine survived preflight")
+      check(result.success?, "Preflight removed quarantine")
     end
   end
   check(PREFS.read == "saved options\x00", "Preferences changed")

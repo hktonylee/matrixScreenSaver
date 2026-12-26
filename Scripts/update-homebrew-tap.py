@@ -14,6 +14,8 @@ import urllib.request
 TEMPLATE = Path(__file__).resolve().parents[1] / "Homebrew/Casks/matrix-screen-saver.rb"
 # Reviewed predecessors, including pre-wrap and pre-arrow messages; arbitrary edits fail closed.
 LEGACY_STRUCTURE_SHA256 = {
+    "d010258461f006349008ac041cb7ffc966766b4680449a49c2362696b124ecdd",
+    "76c1e22e451a0ee2f0a130aa50ba03cff0296e0a320b9be94cac88ea4edd50f8",
     "127dec87c3f7f500b848e3ab13f4b21708c9a3c98a7b187c6379f906edc89591",
     "23c862e9d6f005e14403c6951af8405828d083a518079b84c1670cf4dea4f9b5",
     "3fc0d474589049a75920db64e278b9d59650ba2d7dec4a8df718593e4007e7eb",

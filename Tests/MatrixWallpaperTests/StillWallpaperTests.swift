@@ -307,7 +307,6 @@ private func automaticStillTests() {
     var options = MatrixScreenSaverOptions()
     options.useMatrixImageForLockScreen = false
     options.neoMessageSceneEnabled = false
-    options.cmdSceneEnabled = false
     options.numberSceneEnabled = false
     var applied: [URL] = []
     var failWrites = false
@@ -415,14 +414,10 @@ private func automaticStillTests() {
     timer.fire()
     check(applied.count == 3 * displays, "explicit Start rearms one capture when enabled")
 
-    var command = options
-    command.cmdSceneEnabled = true
-    command.commands = ["printf 'Command fixture\\n'"]
-    command.cmdOutputHoldSeconds = 60
     var trace = options
     trace.numberSceneEnabled = true
     intro.useMatrixImageForLockScreen = true
-    for (name, scene) in [("intro", intro), ("command", command), ("trace", trace)] {
+    for (name, scene) in [("intro", intro), ("trace", trace)] {
         options = scene
         NSApp.sendAction(NSSelectorFromString("togglePlayback:"), to: host, from: nil)
         NSApp.sendAction(NSSelectorFromString("togglePlayback:"), to: host, from: nil)

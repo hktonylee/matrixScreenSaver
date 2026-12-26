@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
-if [[ $# -eq 0 ]]; then
-  "$ROOT_DIR/build.sh"
-  "$ROOT_DIR/build-wallpaper.sh" --saver "$ROOT_DIR/build/MatrixScreenSaver.saver"
-  set -- "$ROOT_DIR/build/Matrix Wallpaper.app" "$ROOT_DIR/build/MatrixScreenSaver.saver"
+if [[ $# -ne 0 ]]; then
+  echo "Usage: ./install.sh" >&2
+  exit 1
 fi
-exec /bin/bash "$ROOT_DIR/Scripts/product-lifecycle.sh" install "$@"
+"$ROOT_DIR/build.sh"
+exec "$ROOT_DIR/Scripts/install-saver.sh"

@@ -437,51 +437,20 @@ func sharedSaverTests() {
     check(
         options.characterWidth == 16 && options.characterHeight == 30,
         "an explicitly saved 16×30 character size is retained")
-    check(
-        !options.commandsShuffleSequence, "existing command playback defaults to unshuffled order")
-    defaults.set(40, forKey: "CmdTypingSpeedFactor")
-    check(
-        options.cmdOutputHoldSeconds == 10 && MatrixScreenSaverOptions().cmdOutputHoldSeconds == 10
-            && NativeMatrixRenderer.Configuration().cmdOutputHoldSeconds == 10
-            && MatrixScreenSaverOptions.load(from: defaults).cmdOutputHoldSeconds == 10,
-        "output hold defaults to ten without interpreting the retired custom speed as a duration")
-    options.cmdOutputHoldSeconds = 0
-    options.save(to: defaults)
-    check(
-        MatrixScreenSaverOptions.load(from: defaults).cmdOutputHoldSeconds == 0,
-        "output hold preserves an explicitly saved zero")
     options.frameRate = 42
     options.neoMessageLines = ["Shared options"]
     options.name = "Trinity"
     options.neoMessageSceneEnabled = false
-    options.cmdSceneEnabled = true
     options.numberSceneEnabled = false
-    options.commands = ["printf first", "printf second"]
-    options.commandsRunInSequence = true
-    options.commandsShuffleSequence = true
     options.neoMessageSpeedFactor = 2
-    options.cmdOutputHoldSeconds = 4.5
     var writes = 0
     let controller = MatrixScreenSaverOptionsSheetController { edited in
         edited.save(to: defaults)
         writes += 1
     }
     controller.prepare(using: options)
-    let shuffleRadio: NSButton? = stored("commandsShuffleRadio", in: controller)
-    check(shuffleRadio?.state == .on, "options restores the shuffled command playback choice")
-    let randomRadio: NSButton? = stored("commandsRandomRadio", in: controller)
-    let sequenceRadio: NSButton? = stored("commandsSequenceRadio", in: controller)
-    randomRadio?.performClick(nil)
-    check(
-        randomRadio?.state == .on && shuffleRadio?.state == .off && sequenceRadio?.state == .off,
-        "one random command clears both whole-list playback choices")
-    shuffleRadio?.performClick(nil)
-    check(
-        shuffleRadio?.state == .on && randomRadio?.state == .off && sequenceRadio?.state == .off,
-        "shuffled playback is mutually exclusive with the existing modes")
-    let writesFromRadios = writes
     checkOptionsLayout(in: controller.configureSheet())
-    check(writes == writesFromRadios + 2, "tab selection does not apply or reload settings")
+    check(writes == 2, "tab selection does not apply or reload settings")
     check(
         buttons(in: controller.configureSheet().contentView!).first {
             $0.action == NSSelectorFromString("openRepository:")
@@ -499,16 +468,12 @@ func sharedSaverTests() {
         "options donation button leaves extra space between its icon and centered label")
     let loaded = MatrixScreenSaverOptions.load(from: defaults)
     check(
-        writesFromRadios == 2 && loaded.frameRate == 42
+        loaded.frameRate == 42
             && loaded.neoMessageLines == ["Shared options"]
             && !loaded.numberSceneEnabled && loaded.name == "Trinity",
-        "changing command mode persists immediately and preserves unrelated settings")
+        "live changes preserve unrelated settings")
     check(
-        loaded.cmdSceneEnabled && loaded.commands == options.commands
-            && !loaded.neoMessageSceneEnabled && loaded.commandsRunInSequence
-            && loaded.neoMessageSpeedFactor == 2
-            && loaded.rendererConfiguration().cmdOutputHoldSeconds == 4.5
-            && loaded.rendererConfiguration().commandsShuffleSequence,
+        !loaded.neoMessageSceneEnabled && loaded.rendererConfiguration().neoMessageSpeedFactor == 2,
         "live scene settings survive persistence and reach the renderer configuration")
     checkSceneOptions(
         controller, options: options,
@@ -563,12 +528,10 @@ func sharedSaverTests() {
     let brightness = buttons(in: rainTab.view!).first {
         $0.title == "Change brighter characters more often"
     }
-    check(brightness?.state == .off, "Rain changes uniformly by default")
     brightness?.performClick(nil)
     let weighted = MatrixScreenSaverOptions.load(from: defaults)
     check(
-        weighted.rendererConfiguration().sanitized().brightnessBasedChanges
-            && !weighted.requiresSceneRestart(comparedTo: beforeSpeed),
+        weighted.brightnessBasedChanges && !weighted.requiresSceneRestart(comparedTo: beforeSpeed),
         "Brightness-based changes apply immediately without restarting the rain")
     let fallSpeed = descendants(of: rainTab.view!).compactMap { $0 as? NSTextField }.first {
         $0.accessibilityLabel() == "Fall speed"
@@ -632,28 +595,6 @@ func sharedSaverTests() {
         "only one selected font reaches the renderer configuration")
 
     let original = MatrixScreenSaverOptions()
-    var commandOptions = original
-    commandOptions.commands = [
-        String(repeating: "x", count: 513), "printf safe", "printf bad\0ignored",
-    ]
-    check(
-        commandOptions.sanitized().commands == ["printf safe"],
-        "command sanitization rejects invalid text instead of executing a clipped command")
-    for value in [Double.nan, .infinity, -1] {
-        commandOptions.cmdOutputHoldSeconds = value
-        var configuration = NativeMatrixRenderer.Configuration()
-        configuration.cmdOutputHoldSeconds = value
-        check(
-            commandOptions.sanitized().cmdOutputHoldSeconds == 10
-                && configuration.sanitized().cmdOutputHoldSeconds == 10,
-            "output hold rejects nonfinite and negative durations in persistence and renderer configuration"
-        )
-    }
-    commandOptions = original
-    commandOptions.cmdOutputHoldSeconds = 100
-    check(
-        commandOptions.requiresSceneRestart(comparedTo: original),
-        "output hold changes restart all participating displays")
     var live = original
     live.twinkleEnabled.toggle()
     live.diffuseEnabled.toggle()
@@ -673,9 +614,6 @@ func sharedSaverTests() {
         ("intro speed", { $0.neoMessageSpeedFactor = 2 }),
         ("Neo lines", { $0.neoMessageLines = ["Changed intro"] }),
         ("Neo name", { $0.name = "Trinity" }),
-        ("command enablement", { $0.cmdSceneEnabled.toggle() }),
-        ("command list", { $0.commands = ["printf hello"] }),
-        ("command shuffle", { $0.commandsShuffleSequence = true }),
         ("number intro", { $0.numberSceneEnabled.toggle() }),
         ("rain cycle mode", { $0.rainRunForever.toggle() }),
         ("rain cycle duration", { $0.rainDurationSeconds += 1 }),
@@ -698,7 +636,7 @@ func sharedSaverTests() {
 
 /// Every first scene must wait for the shared clock, not just Neo's own message timeline.
 private func firstSceneSynchronizationTests() {
-    for scene in ["custom", "trace", "rain"] {
+    for scene in ["trace", "rain"] {
         let participant = NSObject()
         let coordinator = ScreenSyncCoordinator.shared
         coordinator.register(
@@ -710,9 +648,7 @@ private func firstSceneSynchronizationTests() {
         }
         var options = MatrixScreenSaverOptions()
         options.neoMessageSceneEnabled = false
-        options.cmdSceneEnabled = scene == "custom"
         options.numberSceneEnabled = scene == "trace"
-        options.commands = ["printf synchronized"]
         for view in views {
             view.isWallpaperHost = true
             view.rendersWallpaperWhileHidden = true
@@ -1185,34 +1121,6 @@ private func glyphCacheTests() {
     check(
         glyph(UnicodeScalar(0xF0001)!) == nil && glyph(rainKey) != nil,
         "returning to custom rain removes stale film-preset glyphs")
-    var capturedOptions = MatrixScreenSaverOptions()
-    capturedOptions.neoMessageSceneEnabled = false
-    capturedOptions.cmdSceneEnabled = true
-    capturedOptions.numberSceneEnabled = false
-    capturedOptions.commands = ["printf '\\303\\251'"]
-    capturedOptions.neoMessageSpeedFactor = 100
-    capturedOptions.scanLinesIntensity = 0
-    capturedOptions.rainGlyphSet = .custom
-    capturedOptions.rainFonts = ["Menlo"]
-    let container = NSView(frame: view.frame)
-    container.addSubview(view)
-    defer { view.removeFromSuperview() }
-    view.startAnimation()
-    view.applyWallpaperOptions(capturedOptions)
-    let renderer: NativeMatrixRenderer? = stored("nativeRenderer", in: view)
-    let captured = eventually(8) {
-        view.animateOneFrame()
-        return renderer?[NativeMatrixRenderer.contentMargin, NativeMatrixRenderer.contentMargin]
-            .scalar == "é"
-    }
-    check(captured, "command output reaches the active native view before raster comparison")
-    let fallbackPixels = pixels(of: view)
-    capturedOptions.characters = "é"
-    view.applyWallpaperOptions(capturedOptions)
-    check(
-        captured && fallbackPixels != nil && fallbackPixels == pixels(of: view),
-        "captured Unicode text matches glyphs explicitly included in the rain character cache")
-    view.stopAnimation()
 }
 
 /// Checks the active document, native tabs and footer at each tab's fitting size.
@@ -1301,11 +1209,11 @@ private func checkOptionsLayout(in window: NSWindow) {
     let fixedHeight = windowHeights[0] - viewportHeights[0]
     if let screen, screen.visibleFrame.height >= (documentHeights.max() ?? 0) + fixedHeight {
         check(
-            windowHeights[2] > windowHeights[0] && windowHeights[1] > windowHeights[0]
-                && abs(
-                    (windowHeights[2] - windowHeights[0])
-                        - (documentHeights[2] - documentHeights[0])) <= 2,
-            "General is shorter than Intro scenes and Rain; height follows the active content")
+            [1, 2].allSatisfy { index in
+                abs((windowHeights[index] - windowHeights[0])
+                    - (documentHeights[index] - documentHeights[0])) <= 2
+            },
+            "Window height follows the active tab content")
     }
     if let screen {
         check(
@@ -1539,12 +1447,12 @@ private func checkSceneOptions(
     let page = tabs.tabViewItems.first { $0.label == "Intro scenes" }!.view!
     tabs.selectTabViewItem(at: 1)
     let groups = descendants(of: page).compactMap { $0 as? NSBox }
-    check(groups.count == 3, "intro scenes have three native fieldsets")
-    guard groups.count == 3 else { return }
-    let titles = ["Show Neo message", "Run custom commands", "Show trace program"]
+    check(groups.count == 2, "intro scenes have two native fieldsets")
+    guard groups.count == 2 else { return }
+    let titles = ["Show Neo message", "Show trace program"]
     check(
         groups.map { buttons(in: $0).first?.title ?? "" } == titles,
-        "fieldsets follow Neo, custom, trace playback order")
+        "fieldsets follow Neo, trace playback order")
     for group in groups {
         let controls = descendants(of: group).compactMap { $0 as? NSControl }
         check(
@@ -1560,19 +1468,6 @@ private func checkSceneOptions(
                 }
             }, "fieldset rows do not overlap")
     }
-    let labels = descendants(of: groups[1]).compactMap { $0 as? NSTextField }
-    check(
-        labels.contains {
-            $0.isEditable && $0.accessibilityLabel() == "Command output hold in seconds"
-                && $0.stringValue == "4.5"
-        }
-            && !labels.contains {
-                $0.stringValue == "Typing speed" || $0.accessibilityLabel() == "Custom typing speed"
-            },
-        "custom fieldset replaces independent typing speed with an output hold control")
-    check(
-        labels.contains { $0.stringValue == "Commands" },
-        "custom group has a separate Commands editor row")
     check(
         descendants(of: groups[0]).compactMap { $0 as? NSTextField }.contains {
             $0.stringValue == "Lines"
@@ -1608,78 +1503,22 @@ private func checkSceneOptions(
     }
     let name = descendants(of: groups[0]).compactMap { $0 as? NSTextField }.first { $0.isEditable }!
     check(name.stringValue == options.name, "scene toggles retain the Neo name")
-    let customEdit = buttons(in: groups[1]).first { $0.title == "Edit…" }!
-    customEdit.performClick(nil)
-    if let editor = window.attachedSheet {
-        let table = descendants(of: editor.contentView!).compactMap { $0 as? NSTableView }.first
-        check(table != nil, "custom commands use the same editable row list as Neo messages")
+    let neoToggle = buttons(in: groups[0]).first { $0.title == titles[0] }!
+    if neoToggle.state == .off { neoToggle.performClick(nil) }
+    buttons(in: groups[0]).first { $0.title == "Edit…" }!.performClick(nil)
+    if let neoEditor = window.attachedSheet,
+        let neoTable = descendants(of: neoEditor.contentView!).compactMap({ $0 as? NSTableView }
+        ).first
+    {
         check(
-            descendants(of: editor.contentView!).compactMap { $0 as? NSTextField }.contains {
-                $0.stringValue.contains("host's permissions")
-                    && $0.stringValue.contains("screen is locked")
-            }, "command editor retains its security warning")
-        if let table {
-            func field(_ row: Int) -> NSTextField {
-                (table.view(atColumn: 1, row: row, makeIfNecessary: true) as! NSTableCellView)
-                    .textField!
-            }
-            func values() -> [String] { (0..<table.numberOfRows).map { field($0).stringValue } }
-            check(values() == options.commands, "scene toggles retain commands")
-            let add = buttons(in: editor.contentView!).first { $0.title == "+" }!
-            add.performClick(nil)
-            field(table.numberOfRows - 1).stringValue = "printf added"
-            field(0).stringValue = "printf edited"
-            let drag = CommandRowDrag(source: table)
-            drag.draggingPasteboard.writeObjects([
-                controller.tableView(table, pasteboardWriterForRow: table.numberOfRows - 1)!
-            ])
-            let moved = controller.tableView(table, acceptDrop: drag, row: 0, dropOperation: .above)
-            check(
-                moved && values().first == "printf added"
-                    && values().dropFirst().first == "printf edited",
-                "dragging commands changes execution order and preserves edits")
-            check(readOptions().commands == options.commands, "command drafts do not apply")
-            buttons(in: editor.contentView!).first { $0.title == "Cancel" }!.performClick(nil)
-            customEdit.performClick(nil)
-            check(
-                values() == options.commands,
-                "command editor Cancel discards adds, edits, and reordering")
-            for _ in 0..<table.numberOfRows {
-                (table.view(atColumn: 2, row: 0, makeIfNecessary: true) as! NSButton).performClick(
-                    nil)
-            }
-            check(table.numberOfRows == 0, "command list permits removing the last command")
-            add.performClick(nil)
-            field(0).stringValue = "printf 'accepted & unchanged'"
-            buttons(in: editor.contentView!).first { $0.title == "OK" }!.performClick(nil)
-            customEdit.performClick(nil)
-            check(
-                values() == ["printf 'accepted & unchanged'"]
-                    && readOptions().commands == ["printf 'accepted & unchanged'"],
-                "command editor OK applies the accepted shell syntax immediately")
-            for _ in 0...MatrixScreenSaverOptions.maxCommandCount { add.performClick(nil) }
-            check(
-                table.numberOfRows == MatrixScreenSaverOptions.maxCommandCount && !add.isEnabled,
-                "command list supports twenty commands without using Neo's ten-line limit")
-            buttons(in: editor.contentView!).first { $0.title == "Cancel" }!.performClick(nil)
-        } else {
-            buttons(in: editor.contentView!).first { $0.title == "Cancel" }!.performClick(nil)
-        }
-        buttons(in: groups[0]).first { $0.title == "Edit…" }!.performClick(nil)
-        if let neoEditor = window.attachedSheet,
-            let neoTable = descendants(of: neoEditor.contentView!).compactMap({ $0 as? NSTableView }
-            ).first
-        {
-            check(
-                neoTable.numberOfRows == options.neoMessageLines.count
-                    && buttons(in: neoEditor.contentView!).contains {
-                        $0.title == "Reset lines" && !$0.isHidden
-                    },
-                "opening Neo after commands retains its own lines and reset action")
-            buttons(in: neoEditor.contentView!).first { $0.title == "Cancel" }!.performClick(nil)
-        }
+            neoTable.numberOfRows == options.neoMessageLines.count
+                && buttons(in: neoEditor.contentView!).contains {
+                    $0.title == "Reset lines" && !$0.isHidden
+                },
+            "Neo retains its lines and reset action")
+        buttons(in: neoEditor.contentView!).first { $0.title == "Cancel" }!.performClick(nil)
     } else {
-        check(false, "custom Edit opens a native editor sheet")
+        check(false, "Neo Edit opens a native table editor")
     }
     let originalSize = window.contentView!.bounds.size
     buttons(in: window.contentView!).first { $0.title == "Restore Defaults" }?.performClick(nil)
@@ -1689,46 +1528,13 @@ private func checkSceneOptions(
         "Restore Defaults preserves the fixed window size")
     check(
         buttons(in: groups[0]).first!.state == .on && name.isEnabled
-            && buttons(in: groups[1]).first!.state == .off && !customEdit.isEnabled
-            && buttons(in: groups[2]).first!.state == .on && speed.isEnabled,
+            && buttons(in: groups[1]).first!.state == .on && speed.isEnabled,
         "Reset restores scene enablement and leaves shared speed editable")
     controller.prepare(using: options)
     check(
         window.contentView!.bounds.size == originalSize,
         "refreshing options preserves the fixed window size")
     tabs.selectTabViewItem(at: 0)
-}
-
-/// Supplies the native table's own drag payload without synthesizing mouse events.
-private final class CommandRowDrag: NSObject, NSDraggingInfo {
-    /// Private pasteboard carrying the row produced by the real data source.
-    let draggingPasteboard = NSPasteboard.withUniqueName()
-    /// Only the originating table may reorder its rows.
-    let draggingSource: Any?
-    /// Creates a local table drag.
-    init(source: NSTableView) { draggingSource = source }
-    /// Releases the test pasteboard when the drag ends.
-    deinit { draggingPasteboard.releaseGlobally() }
-    var draggingDestinationWindow: NSWindow? { nil }
-    var draggingSourceOperationMask: NSDragOperation { .move }
-    var draggingLocation: NSPoint { .zero }
-    var draggedImageLocation: NSPoint { .zero }
-    var draggedImage: NSImage? { nil }
-    var draggingSequenceNumber: Int { 0 }
-    var draggingFormation: NSDraggingFormation = .none
-    var animatesToDestination = false
-    var numberOfValidItemsForDrop = 1
-    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
-    func slideDraggedImage(to screenPoint: NSPoint) {}
-    override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? {
-        nil
-    }
-    func resetSpringLoading() {}
-    func enumerateDraggingItems(
-        options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?,
-        classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any],
-        using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
-    ) {}
 }
 
 /// Traverses the native hierarchy, including labels and editable controls.

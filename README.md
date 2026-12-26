@@ -6,11 +6,31 @@ The iconic Matrix digital rain for your Mac.
 
 ## Features
 
-- Digital rain, “Wake up, Neo” messages, trace program, and custom command scenes.
+- Digital rain, “Wake up, Neo” messages, and trace program.
 - Customize the font, characters, speed, density, glow, and scan lines.
 - Classic and Resurrections glyph styles, plus personalized intro messages.
 
-Only use trusted custom commands. They run with the app's permissions. Their text and output are visible on the lock screen.
+## Standalone screen saver
+
+Use this source tree for the hardened saver. Requires Apple silicon, macOS 15 or later, and Xcode Command Line Tools.
+
+```bash
+./build.sh
+./tests.sh
+```
+
+For an Apple Development signature, use `make app` with mise Ruby 4 and a signing identity in your Keychain.
+If Bundler reports missing gems, run `mise exec ruby@4 -- bundle install` once.
+`dist/macos/MatrixScreenSaver.saver` links to the current build. Running `./build.sh` again replaces it with an ad-hoc build.
+
+To install the verified build, run `./Scripts/install-saver.sh`. For an ad-hoc build and install in one step, run `./install.sh`.
+Select **MatrixScreenSaver** in System Settings → Wallpaper → Screen Saver.
+No wallpaper app, Homebrew, login item, or administrator access required.
+
+The installer refuses to overwrite an existing saver. Uninstall a managed pair through its original installer first.
+To remove a standalone copy, select another saver and move `~/Library/Screen Savers/MatrixScreenSaver.saver` to Trash. Preferences stay in place. Legacy commands are ignored.
+
+The following options install the wallpaper pair separately. They do not install this local build.
 
 ## Animated wallpaper
 
@@ -39,7 +59,7 @@ Download and extract the release archive. Open **Install.command** to install fo
 
 To restore a deleted screen saver, choose **Install Screen Saver** in the app menu or **Settings…**. Your settings and wallpaper stay unchanged. Select the restored saver in System Settings.
 
-## Uninstall
+## Uninstall the pair
 
 Homebrew:
 
@@ -47,7 +67,7 @@ Homebrew:
 brew uninstall --cask matrix-screen-saver
 ```
 
-**Install.command** or local scripts:
+**Install.command** or **install-wallpaper.sh**:
 
 ```bash
 /bin/bash "$HOME/Library/Application Support/MatrixWallpaper/Installation/product-lifecycle.sh" uninstall

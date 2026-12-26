@@ -46,16 +46,6 @@ cask "matrix-screen-saver" do |dsl|
       print_stdout: true,
       guards: [{ id: "app-conflict", condition: "if_exists", path: "Matrix Wallpaper.app", base: :appdir }],
       writable_paths: [{ path: "Matrix Wallpaper.app", base: :appdir }] },
-    { type: :run, command: "/bin/echo",
-      args: ["➡️ Removing staged quarantine bypasses Gatekeeper quarantine checks; " \
-             "this does not make either bundle notarized or Apple-approved."],
-      print_stdout: true },
-    { type: :run, command: "/usr/bin/xattr",
-      args: ["-dr", "com.apple.quarantine", "{{staged_path}}/MatrixScreenSaver.saver"],
-      writable_paths: ["{{staged_path}}/MatrixScreenSaver.saver"] },
-    { type: :run, command: "/usr/bin/xattr",
-      args: ["-dr", "com.apple.quarantine", "{{staged_path}}/MatrixWallpaper.app"],
-      writable_paths: ["{{staged_path}}/MatrixWallpaper.app"] },
   ]
 
   # Select on fresh installs and explicit reinstalls; retain the decision across staging.

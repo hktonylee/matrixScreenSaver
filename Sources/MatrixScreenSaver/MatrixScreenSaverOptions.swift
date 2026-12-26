@@ -7,14 +7,6 @@ struct MatrixScreenSaverOptions: Equatable {
         static let neoMessageSpeedFactor = "NeoMessageSpeedFactor"
         static let name = "Name"
         static let neoMessageLines = "NeoMessageLines"
-        static let cmdSceneEnabled = "CmdSceneEnabled"
-        /// Separate key so the retired custom speed cannot become an output hold.
-        static let cmdOutputHoldSeconds = "CmdOutputHoldSeconds"
-        static let commands = "Commands"
-        /// Preserves random playback for installations without a stored mode.
-        static let commandsRunInSequence = "CommandsRunInSequence"
-        /// Optional shuffle for whole-list playback; absent preserves the saved order.
-        static let commandsShuffleSequence = "CommandsShuffleSequence"
         static let numberSceneEnabled = "NumberSceneEnabled"
         static let twinkleEnabled = "TwinkleEnabled"
         static let diffuseEnabled = "DiffuseEnabled"
@@ -43,12 +35,6 @@ struct MatrixScreenSaverOptions: Equatable {
     static let defaultNeoMessageSpeedFactor = 1.0
     static let defaultName = ""
     static let defaultNeoMessageLines: [String] = []
-    static let defaultCmdSceneEnabled = false
-    /// Post-exit reading time for each custom command.
-    static let defaultCmdOutputHoldSeconds = 10.0
-    static let defaultCommands: [String] = []
-    /// Existing installations continue choosing one random command.
-    static let defaultCommandsRunInSequence = false
     static let defaultNumberSceneEnabled = true
     static let defaultTwinkleEnabled = true
     static let defaultDiffuseEnabled = true
@@ -77,26 +63,14 @@ struct MatrixScreenSaverOptions: Equatable {
     static let maxNeoMessageLineLength = 256
     static let minimumRainDurationSeconds = 1
     static let maximumRainDurationSeconds = 9999
-    static let maxCommandCount = 20
-    static let maxCommandLength = 512
 
     static let neoMessageSceneDescription = "Show the Neo message intro. On by default."
     static let neoMessageSpeedFactorDescription =
-        "Typing speed multiplier for Neo, custom commands and trace program. Default: 1.0."
-    /// Output is immediate; this delay only starts after command completion.
-    static let cmdOutputHoldSecondsDescription =
-        "Seconds to keep output visible after the command finishes. 0 advances immediately. Default: 10."
+        "Typing speed multiplier for Neo and trace program. Default: 1.0."
     static let nameDescription =
         "Name used in the intro message (\"Wake up, {name}...\"). Empty = Neo."
     static let neoMessageLinesDescription =
         "Lines typed during the Neo message intro (0–10, max 256 chars). Leave empty to use the Name-based default message."
-    static let cmdSceneDescription =
-        "Execute custom commands and show its output as messages. Off by default."
-    /// Retained in the editor where users enter commands that execute with host permissions.
-    static let commandsSecurityWarning =
-        "Commands run with the host's permissions; commands and output are visible even while the screen is locked."
-    static let commandsDescription =
-        "One shell command per row (up to 20, 512 characters each). Drag rows to change execution order. Overlong commands are ignored. Empty disables the scene."
     static let numberSceneDescription = "Show the trace program intro. On by default."
     static let diffuseDescription = "On by default."
     static let twinkleDescription = "On by default."
@@ -131,14 +105,6 @@ struct MatrixScreenSaverOptions: Equatable {
     var neoMessageSpeedFactor = defaultNeoMessageSpeedFactor
     var name = defaultName
     var neoMessageLines = defaultNeoMessageLines
-    var cmdSceneEnabled = defaultCmdSceneEnabled
-    /// Seconds to keep completed output visible before the next command or scene.
-    var cmdOutputHoldSeconds = defaultCmdOutputHoldSeconds
-    var commands = defaultCommands
-    /// Whether each scene entry runs the whole command list in order.
-    var commandsRunInSequence = defaultCommandsRunInSequence
-    /// Shuffles whole-list playback once per scene cycle using the shared display seed.
-    var commandsShuffleSequence = false
     var numberSceneEnabled = defaultNumberSceneEnabled
     var twinkleEnabled = defaultTwinkleEnabled
     var diffuseEnabled = defaultDiffuseEnabled
@@ -173,10 +139,6 @@ struct MatrixScreenSaverOptions: Equatable {
             || neoMessageSpeedFactor != previous.neoMessageSpeedFactor
             || neoMessageLines != previous.neoMessageLines
             || (neoMessageLines.isEmpty && name != previous.name)
-            || cmdSceneEnabled != previous.cmdSceneEnabled || commands != previous.commands
-            || cmdOutputHoldSeconds != previous.cmdOutputHoldSeconds
-            || commandsRunInSequence != previous.commandsRunInSequence
-            || commandsShuffleSequence != previous.commandsShuffleSequence
             || numberSceneEnabled != previous.numberSceneEnabled
             || rainRunForever != previous.rainRunForever
             || rainDurationSeconds != previous.rainDurationSeconds
@@ -187,11 +149,6 @@ struct MatrixScreenSaverOptions: Equatable {
         NativeMatrixRenderer.Configuration(
             neoMessageSceneEnabled: neoMessageSceneEnabled,
             neoMessageSpeedFactor: neoMessageSpeedFactor,
-            cmdSceneEnabled: cmdSceneEnabled,
-            cmdOutputHoldSeconds: cmdOutputHoldSeconds,
-            commands: commands,
-            commandsRunInSequence: commandsRunInSequence,
-            commandsShuffleSequence: commandsShuffleSequence,
             numberSceneEnabled: numberSceneEnabled,
             twinkleEnabled: twinkleEnabled,
             diffuseEnabled: diffuseEnabled,
@@ -221,37 +178,28 @@ struct MatrixScreenSaverOptions: Equatable {
                 .filter { !$0.isEmpty }
             return Array(result.prefix(Self.maxNeoMessageLineCount))
         }()
-        let sanitizedCommands: [String] =
-            commands
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            // Clipping shell text can change which files or actions a command targets.
-            .filter { !$0.isEmpty && $0.count <= Self.maxCommandLength && !$0.utf8.contains(0) }
-            .prefix(Self.maxCommandCount)
-            .map { $0 }
         return MatrixScreenSaverOptions(
             neoMessageSceneEnabled: neoMessageSceneEnabled,
-            neoMessageSpeedFactor: max(neoMessageSpeedFactor, Self.minimumNeoMessageSpeedFactor),
+            neoMessageSpeedFactor: neoMessageSpeedFactor.isFinite
+                ? max(neoMessageSpeedFactor, Self.minimumNeoMessageSpeedFactor) : Self.defaultNeoMessageSpeedFactor,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             neoMessageLines: sanitizedLines,
-            cmdSceneEnabled: cmdSceneEnabled,
-            cmdOutputHoldSeconds: cmdOutputHoldSeconds.isFinite && cmdOutputHoldSeconds >= 0
-                ? cmdOutputHoldSeconds : Self.defaultCmdOutputHoldSeconds,
-            commands: sanitizedCommands,
-            commandsRunInSequence: commandsRunInSequence,
-            commandsShuffleSequence: commandsShuffleSequence,
             numberSceneEnabled: numberSceneEnabled,
             twinkleEnabled: twinkleEnabled,
             diffuseEnabled: diffuseEnabled,
-            characterWidth: max(characterWidth, Self.minimumCharacterWidth),
-            characterHeight: max(characterHeight, Self.minimumCharacterHeight),
-            rainDensity: max(rainDensity, Self.minimumRainDensity),
+            characterWidth: min(max(characterWidth, Self.minimumCharacterWidth), Self.characterSizePairs.last!.width),
+            characterHeight: min(max(characterHeight, Self.minimumCharacterHeight), Self.characterSizePairs.last!.height),
+            rainDensity: rainDensity.isFinite
+                ? max(rainDensity, Self.minimumRainDensity) : Self.defaultRainDensity,
             rainFallSpeed: MatrixRendererLimits.sanitizedRainFallSpeed(rainFallSpeed),
             rainRunForever: rainRunForever,
             rainDurationSeconds: min(
                 max(rainDurationSeconds, Self.minimumRainDurationSeconds),
                 Self.maximumRainDurationSeconds),
-            frameRate: min(max(frameRate, Self.minimumFrameRate), Self.maximumFrameRate),
-            errorRate: max(errorRate, Self.minimumErrorRate),
+            frameRate: frameRate.isFinite
+                ? min(max(frameRate, Self.minimumFrameRate), Self.maximumFrameRate) : Self.defaultFrameRate,
+            errorRate: errorRate.isFinite
+                ? max(errorRate, Self.minimumErrorRate) : Self.defaultErrorRate,
             brightnessBasedChanges: brightnessBasedChanges,
             characters: {
                 var seen = Set<UnicodeScalar>()
@@ -274,7 +222,8 @@ struct MatrixScreenSaverOptions: Equatable {
                     .filter { !$0.isEmpty }
                     .prefix(1)),
             rainGlyphSet: rainGlyphSet,
-            scanLinesIntensity: max(0, min(1, scanLinesIntensity)),
+            scanLinesIntensity: scanLinesIntensity.isFinite
+                ? max(0, min(1, scanLinesIntensity)) : Self.defaultScanLinesIntensity,
             scanLinesVertical: scanLinesVertical,
             useMatrixImageForLockScreen: useMatrixImageForLockScreen
         )
@@ -287,11 +236,6 @@ struct MatrixScreenSaverOptions: Equatable {
             Keys.neoMessageSpeedFactor: defaultNeoMessageSpeedFactor,
             Keys.name: defaultName,
             Keys.neoMessageLines: defaultNeoMessageLines,
-            Keys.cmdSceneEnabled: defaultCmdSceneEnabled,
-            Keys.cmdOutputHoldSeconds: defaultCmdOutputHoldSeconds,
-            Keys.commands: defaultCommands,
-            Keys.commandsRunInSequence: defaultCommandsRunInSequence,
-            Keys.commandsShuffleSequence: false,
             Keys.numberSceneEnabled: defaultNumberSceneEnabled,
             Keys.twinkleEnabled: defaultTwinkleEnabled,
             Keys.diffuseEnabled: defaultDiffuseEnabled,
@@ -321,11 +265,6 @@ struct MatrixScreenSaverOptions: Equatable {
             name: defaults.string(forKey: Keys.name) ?? defaultName,
             neoMessageLines: (defaults.array(forKey: Keys.neoMessageLines) as? [String])
                 ?? defaultNeoMessageLines,
-            cmdSceneEnabled: defaults.bool(forKey: Keys.cmdSceneEnabled),
-            cmdOutputHoldSeconds: defaults.double(forKey: Keys.cmdOutputHoldSeconds),
-            commands: (defaults.array(forKey: Keys.commands) as? [String]) ?? defaultCommands,
-            commandsRunInSequence: defaults.bool(forKey: Keys.commandsRunInSequence),
-            commandsShuffleSequence: defaults.bool(forKey: Keys.commandsShuffleSequence),
             numberSceneEnabled: defaults.bool(forKey: Keys.numberSceneEnabled),
             twinkleEnabled: defaults.bool(forKey: Keys.twinkleEnabled),
             diffuseEnabled: defaults.bool(forKey: Keys.diffuseEnabled),
@@ -359,11 +298,6 @@ struct MatrixScreenSaverOptions: Equatable {
         defaults.set(options.neoMessageSpeedFactor, forKey: Keys.neoMessageSpeedFactor)
         defaults.set(options.name, forKey: Keys.name)
         defaults.set(options.neoMessageLines, forKey: Keys.neoMessageLines)
-        defaults.set(options.cmdSceneEnabled, forKey: Keys.cmdSceneEnabled)
-        defaults.set(options.cmdOutputHoldSeconds, forKey: Keys.cmdOutputHoldSeconds)
-        defaults.set(options.commands, forKey: Keys.commands)
-        defaults.set(options.commandsRunInSequence, forKey: Keys.commandsRunInSequence)
-        defaults.set(options.commandsShuffleSequence, forKey: Keys.commandsShuffleSequence)
         defaults.set(options.numberSceneEnabled, forKey: Keys.numberSceneEnabled)
         defaults.set(options.twinkleEnabled, forKey: Keys.twinkleEnabled)
         defaults.set(options.diffuseEnabled, forKey: Keys.diffuseEnabled)
@@ -381,7 +315,9 @@ struct MatrixScreenSaverOptions: Equatable {
         defaults.set(options.rainGlyphSet.rawValue, forKey: Keys.rainGlyphSet)
         defaults.set(options.scanLinesIntensity, forKey: Keys.scanLinesIntensity)
         defaults.set(options.scanLinesVertical, forKey: Keys.scanLinesVertical)
+        #if WALLPAPER
         defaults.set(options.useMatrixImageForLockScreen, forKey: Keys.useMatrixImageForLockScreen)
+        #endif
         defaults.synchronize()
     }
 }
@@ -420,7 +356,6 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
     private lazy var checkboxOptions: [NSButton: WritableKeyPath<MatrixScreenSaverOptions, Bool>] =
         [
             neoMessageSceneCheckbox: \.neoMessageSceneEnabled,
-            cmdSceneCheckbox: \.cmdSceneEnabled,
             numberSceneCheckbox: \.numberSceneEnabled,
             twinkleCheckbox: \.twinkleEnabled,
             diffuseCheckbox: \.diffuseEnabled,
@@ -438,10 +373,6 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
             neoMessageSpeedFactorField: (
                 \.neoMessageSpeedFactor, .leastNonzeroMagnitude ... .infinity,
                 "Enter a positive typing speed."
-            ),
-            cmdOutputHoldSecondsField: (
-                \.cmdOutputHoldSeconds, 0 ... .infinity,
-                "Enter a non-negative number of seconds."
             ),
             rainDensityField: (
                 \.rainDensity, .leastNonzeroMagnitude ... .infinity,
@@ -494,7 +425,6 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
     private let neoMessageSceneCheckbox = NSButton(
         checkboxWithTitle: "Show Neo message", target: nil, action: nil)
     private let neoMessageSpeedFactorField = NSTextField(string: "")
-    private let cmdOutputHoldSecondsField = NSTextField(string: "")
     private let nameField = NSTextField(string: "")
     private let linesTableView = NSTableView()
     private let linesScrollView = NSScrollView()
@@ -507,38 +437,10 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
     private static let textColumnID = NSUserInterfaceItemIdentifier("lineText")
     private static let removeColumnID = NSUserInterfaceItemIdentifier("remove")
     private var linesEditorWindow: NSWindow?
-    /// The shared list edits only one scene's values at a time.
-    private var editingCommands = false
-    /// Describes the active list's limits without sharing its persisted values.
-    private var editorDescriptionLabel: NSTextField?
-    /// Shell warning shown only while editing executable commands.
-    private var editorSecurityWarning: NSTextField?
-    /// Neo-only reset action hidden when editing commands.
     private let resetLinesButton = NSButton(title: "Reset lines", target: nil, action: nil)
-    /// Commands may be empty; Neo retains at least one editable row.
-    private var minimumEditorRows: Int {
-        editingCommands ? 0 : MatrixScreenSaverOptions.minNeoMessageLineCount
-    }
-    /// Applies each scene's existing storage limit to the shared list.
-    private var maximumEditorRows: Int {
-        editingCommands
-            ? MatrixScreenSaverOptions.maxCommandCount
-            : MatrixScreenSaverOptions.maxNeoMessageLineCount
-    }
-    private let cmdSceneCheckbox = NSButton(
-        checkboxWithTitle: "Run custom commands", target: nil, action: nil)
-    /// Scene-owned editor buttons remain available only while their scene is enabled.
-    private let commandsEditButton = NSButton(title: "Edit…", target: nil, action: nil)
+    private let minimumEditorRows = MatrixScreenSaverOptions.minNeoMessageLineCount
+    private let maximumEditorRows = MatrixScreenSaverOptions.maxNeoMessageLineCount
     private let linesEditButton = NSButton(title: "Edit…", target: nil, action: nil)
-    /// Radio controls share an action and parent so AppKit treats them as one group.
-    private let commandsSequenceRadio = NSButton(
-        radioButtonWithTitle: "In sequence", target: nil, action: nil)
-    /// Selects a single command on every scene entry.
-    private let commandsRandomRadio = NSButton(
-        radioButtonWithTitle: "One random command", target: nil, action: nil)
-    /// Runs the complete list in a newly shuffled order for each cycle.
-    private let commandsShuffleRadio = NSButton(
-        radioButtonWithTitle: "All commands in random order", target: nil, action: nil)
     private let numberSceneCheckbox = NSButton(
         checkboxWithTitle: "Show trace program", target: nil, action: nil)
     private let twinkleCheckbox = NSButton(
@@ -627,14 +529,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
         for field in numericHelp.keys { showNumericHelp(for: field) }
         neoMessageSceneCheckbox.state = options.neoMessageSceneEnabled ? .on : .off
         neoMessageSpeedFactorField.stringValue = Self.format(options.neoMessageSpeedFactor)
-        cmdOutputHoldSecondsField.stringValue = Self.format(options.cmdOutputHoldSeconds)
         nameField.stringValue = options.name
-        cmdSceneCheckbox.state = options.cmdSceneEnabled ? .on : .off
-        commandsSequenceRadio.state =
-            options.commandsRunInSequence && !options.commandsShuffleSequence ? .on : .off
-        commandsRandomRadio.state = options.commandsRunInSequence ? .off : .on
-        commandsShuffleRadio.state =
-            options.commandsRunInSequence && options.commandsShuffleSequence ? .on : .off
         numberSceneCheckbox.state = options.numberSceneEnabled ? .on : .off
         twinkleCheckbox.state = options.twinkleEnabled ? .on : .off
         diffuseCheckbox.state = options.diffuseEnabled ? .on : .off
@@ -757,6 +652,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
         finishClosing()
     }
 
+    #if WALLPAPER
     /// Opens the repository URL in the default browser.
     @objc private func openRepository(_ sender: Any?) {
         if let url = URL(string: "https://github.com/patrickschaper/matrixScreenSaver") {
@@ -771,6 +667,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
         }
     }
 
+#endif
     /// Restores and applies the complete default snapshot in one update.
     @objc private func resetToDefaults(_ sender: Any?) {
         discardTextEdit()
@@ -819,19 +716,28 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
         rootStack.addArrangedSubview(installationBanner)
         bannerWidth.isActive = true
 
+        #if WALLPAPER
         let aboutButton = NSButton(
             title: "About the project", target: self, action: #selector(openRepository(_:)))
         aboutButton.bezelStyle = .inline
         aboutButton.isBordered = false
         aboutButton.contentTintColor = .linkColor
         aboutButton.font = .systemFont(ofSize: 13)
+        let wallpaperGroups = [makeOptionsGroup(
+            title: "Animated wallpaper",
+            views: [makeCheckboxSection(
+                checkbox: lockScreenImageCheckbox,
+                description: "Uses the current Matrix frame for your desktop and lock screen."
+            )])]
+        #else
+        let wallpaperGroups: [NSView] = []
+        #endif
 
         tabs.addTabViewItem(
             makeOptionsTab(
                 title: "General",
                 views: [
-                    makeDescriptionLabel(
-                        "Changes apply automatically to the screen saver and animated wallpaper."),
+                    makeDescriptionLabel("Changes apply automatically."),
                     makeOptionsGroup(
                         title: "Rendering",
                         views: [
@@ -849,16 +755,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
                                 description:
                                     "Vary character brightness in the rain and trace program."),
                         ]),
-                    makeOptionsGroup(
-                        title: "Animated wallpaper",
-                        views: [
-                            makeCheckboxSection(
-                                checkbox: lockScreenImageCheckbox,
-                                description:
-                                    "Uses the current Matrix frame for your desktop and lock screen."
-                            )
-                        ]),
-                ]))
+                ] + wallpaperGroups))
         tabs.addTabViewItem(
             makeOptionsTab(
                 title: "Intro scenes",
@@ -875,9 +772,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
                                 description: "Used in “Wake up, {name}…”. Leave empty for Neo."),
                             makeNeoMessageLinesButtonRow(),
                         ]),
-                    makeOptionsGroup(
-                        title: "2. Custom commands", views: [makeCustomShellCommandsSection()]),
-                    makeOptionsGroup(title: "3. Trace program", views: [numberSceneCheckbox]),
+                    makeOptionsGroup(title: "2. Trace program", views: [numberSceneCheckbox]),
                 ]))
         glyphResetButton.target = self
         glyphResetButton.action = #selector(resetRainCharacters(_:))
@@ -956,6 +851,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
         versionLabel.textColor = .secondaryLabelColor
         versionLabel.setContentHuggingPriority(.required, for: .horizontal)
 
+        #if WALLPAPER
         let coffeeButton = NSButton(
             title: "Buy Me a Coffee", target: self, action: #selector(openDonationPage(_:)))
         // Source: https://cdn.buymeacoffee.com/assets/homepage/meta/favicon-32x32.png
@@ -974,6 +870,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
         coffeeButton.widthAnchor.constraint(
             greaterThanOrEqualToConstant: coffeeButton.intrinsicContentSize.width + 8
         ).isActive = true
+        #endif
 
         let spacerRight = NSView()
         spacerRight.translatesAutoresizingMaskIntoConstraints = false
@@ -989,11 +886,15 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
         footer.addArrangedSubview(spacerRight)
         footer.addArrangedSubview(okButton)
 
+        #if WALLPAPER
         let informationSpacer = NSView()
         informationSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let information = NSStackView(views: [
             aboutButton, versionLabel, informationSpacer, coffeeButton,
         ])
+        #else
+        let information = NSStackView(views: [versionLabel])
+        #endif
         information.alignment = .centerY
         information.spacing = 8
         rootStack.addArrangedSubview(information)
@@ -1060,20 +961,14 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
 
     /// Refreshes editable controls without changing the scene's retained values or enable toggle.
     private func updateSceneControls() {
-        cmdOutputHoldSecondsField.isEnabled = cmdSceneCheckbox.state == .on
         nameField.isEnabled = neoMessageSceneCheckbox.state == .on
         linesEditButton.isEnabled = neoMessageSceneCheckbox.state == .on
-        for control in [
-            commandsEditButton, commandsSequenceRadio, commandsRandomRadio, commandsShuffleRadio,
-        ] {
-            control.isEnabled = cmdSceneCheckbox.state == .on
-        }
     }
 
     /// Applies the toggled preference and updates any controls that depend on it.
     @objc private func checkboxChanged(_ sender: NSButton) {
         guard let key = checkboxOptions[sender] else { return }
-        if sender === neoMessageSceneCheckbox || sender === cmdSceneCheckbox
+        if sender === neoMessageSceneCheckbox
             || sender === rainRunForeverCheckbox
         {
             finishTextEditing()
@@ -1081,58 +976,6 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
         applyOptions { $0[keyPath: key] = sender.state == .on }
         updateSceneControls()
         rainDurationField.isEnabled = !appliedOptions.rainRunForever
-    }
-
-    /// Groups shell command controls at their position in the intro sequence.
-    private func makeCustomShellCommandsSection() -> NSView {
-        commandsEditButton.target = self
-        commandsEditButton.action = #selector(editCommands(_:))
-        commandsEditButton.setAccessibilityLabel("Edit custom shell commands")
-        let label = NSTextField(labelWithString: "Commands")
-        label.font = .systemFont(ofSize: NSFont.systemFontSize)
-        label.widthAnchor.constraint(equalToConstant: 100).isActive = true
-        let heading = NSStackView(views: [label, commandsEditButton])
-        heading.spacing = 12
-        for radio in [commandsSequenceRadio, commandsRandomRadio, commandsShuffleRadio] {
-            radio.target = self
-            radio.action = #selector(commandModeChanged(_:))
-        }
-        let modes = NSStackView(views: [
-            commandsSequenceRadio, commandsRandomRadio, commandsShuffleRadio,
-        ])
-        modes.orientation = .vertical
-        modes.alignment = .leading
-        modes.spacing = 4
-        let stack = NSStackView(views: [
-            cmdSceneCheckbox,
-            heading, modes,
-            makeNumericSection(
-                title: "Output hold", field: cmdOutputHoldSecondsField,
-                description:
-                    "Seconds to show output after each command finishes. 0 continues immediately."),
-        ])
-        cmdOutputHoldSecondsField.setAccessibilityLabel("Command output hold in seconds")
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 6
-        return stack
-    }
-
-    /// Keeps the command playback choices mutually exclusive.
-    @objc private func commandModeChanged(_ sender: NSButton) {
-        commandsSequenceRadio.state = sender === commandsSequenceRadio ? .on : .off
-        commandsRandomRadio.state = sender === commandsRandomRadio ? .on : .off
-        commandsShuffleRadio.state = sender === commandsShuffleRadio ? .on : .off
-        applyOptions {
-            $0.commandsRunInSequence = sender !== commandsRandomRadio
-            $0.commandsShuffleSequence = sender === commandsShuffleRadio
-        }
-    }
-
-    /// Opens a separate editor without changing the commands accepted by the main dialog.
-    @objc private func editCommands(_ sender: Any?) {
-        editingCommands = true
-        openListEditor()
     }
 
     /// Builds the simple "Neo message lines [Edit…]" row shown in the main sheet.
@@ -1255,12 +1098,8 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
 
         editorStack.addArrangedSubview(linesScrollView)
         editorStack.addArrangedSubview(linesEditorAddButton)
-        let description = makeDescriptionLabel("")
-        let warning = makeDescriptionLabel(MatrixScreenSaverOptions.commandsSecurityWarning)
-        editorDescriptionLabel = description
-        editorSecurityWarning = warning
+        let description = makeDescriptionLabel(MatrixScreenSaverOptions.neoMessageLinesDescription)
         editorStack.addArrangedSubview(description)
-        editorStack.addArrangedSubview(warning)
         editorStack.addArrangedSubview(footer)
 
         linesScrollView.widthAnchor.constraint(
@@ -1271,9 +1110,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
             equalTo: editorStack.widthAnchor,
             constant: -(editorStack.edgeInsets.left + editorStack.edgeInsets.right)
         ).isActive = true
-        for label in [description, warning] {
-            label.widthAnchor.constraint(equalTo: linesScrollView.widthAnchor).isActive = true
-        }
+        description.widthAnchor.constraint(equalTo: linesScrollView.widthAnchor).isActive = true
         linesScrollView.widthAnchor.constraint(equalToConstant: 460).isActive = true
 
         let contentView = NSView()
@@ -1293,26 +1130,13 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
 
     /// Opens the lines editor as a sheet over the main options window.
     @objc private func editLines(_ sender: Any?) {
-        editingCommands = false
-        openListEditor()
-    }
-
-    /// Loads the selected scene's values without committing edits from the previous sheet.
-    private func openListEditor() {
         let editor = linesEditorWindow ?? buildLinesEditorWindow()
         linesEditorWindow = editor
-        editor.title = editingCommands ? "Custom Shell Commands" : "Neo Message Lines"
-        editorDescriptionLabel?.stringValue =
-            editingCommands
-            ? MatrixScreenSaverOptions.commandsDescription
-            : MatrixScreenSaverOptions.neoMessageLinesDescription
-        editorSecurityWarning?.isHidden = !editingCommands
-        resetLinesButton.isHidden = editingCommands
-        linesTableView.setAccessibilityLabel(
-            editingCommands ? "Custom commands" : "Neo message lines")
-        linesEditorAddButton.setAccessibilityLabel(editingCommands ? "Add command" : "Add message")
+        editor.title = "Neo Message Lines"
+        linesTableView.setAccessibilityLabel("Neo message lines")
+        linesEditorAddButton.setAccessibilityLabel("Add message")
         finishTextEditing()
-        editorLines = editingCommands ? appliedOptions.commands : appliedOptions.neoMessageLines
+        editorLines = appliedOptions.neoMessageLines
         linesTableView.reloadData()
         refreshLinesSection()
         window.beginSheet(editor)
@@ -1322,8 +1146,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
     @objc private func applyLines(_ sender: Any?) {
         linesEditorWindow?.makeFirstResponder(nil)
         flushEditorLines()
-        let key = editingCommands ? \MatrixScreenSaverOptions.commands : \.neoMessageLines
-        applyOptions { $0[keyPath: key] = editorLines }
+        applyOptions { $0.neoMessageLines = editorLines }
         window.endSheet(linesEditorWindow ?? window)
     }
 
@@ -1494,11 +1317,9 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
                 ])
             }
             cellView.textField?.stringValue = editorLines[row]
-            cellView.textField?.font =
-                editingCommands
-                ? .monospacedSystemFont(ofSize: 12, weight: .regular) : .systemFont(ofSize: 13)
+            cellView.textField?.font = .systemFont(ofSize: 13)
             cellView.textField?.setAccessibilityLabel(
-                editingCommands ? "Command \(row + 1)" : "Message \(row + 1)")
+                "Message \(row + 1)")
             return cellView
 
         case Self.removeColumnID:
@@ -1507,7 +1328,7 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
             btn.font = .systemFont(ofSize: 13)
             btn.isEnabled = editorLines.count > minimumEditorRows
             btn.setAccessibilityLabel(
-                editingCommands ? "Remove command \(row + 1)" : "Remove message \(row + 1)")
+                "Remove message \(row + 1)")
             return btn
 
         default:
@@ -1554,17 +1375,6 @@ final class MatrixScreenSaverOptionsSheetController: NSObject,
         else { return false }
         dismissOptions(nil)
         return true
-    }
-
-    /// Prevents AppKit's text substitutions from rewriting executable shell syntax.
-    func controlTextDidBeginEditing(_ notification: Notification) {
-        guard editingCommands, let field = notification.object as? NSTextField,
-            let linesEditorWindow, field.window === linesEditorWindow,
-            let editor = field.currentEditor() as? NSTextView
-        else { return }
-        editor.isAutomaticQuoteSubstitutionEnabled = false
-        editor.isAutomaticDashSubstitutionEnabled = false
-        editor.isAutomaticSpellingCorrectionEnabled = false
     }
 
     /// Builds the scan lines slider row with a live percentage label.

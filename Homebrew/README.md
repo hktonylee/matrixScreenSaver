@@ -37,11 +37,7 @@ default `/Applications` location. If you use a custom `--appdir`, adjust the `op
 The fully qualified install trusts this cask, not the entire tap. Explicit
 `brew trust --cask` also permits subsequent installs using the short name.
 
-**Security:** preflight removes quarantine recursively only from the
-checksum-verified staged `MatrixScreenSaver.saver` and wallpaper app, before
-Homebrew moves them. This bypasses Gatekeeper quarantine checks; it does not make either bundle notarized
-or Apple-approved. Install only if you trust the release publisher. The cask
-prints this disclosure before invoking `/usr/bin/xattr`; failure aborts installation.
+The cask leaves macOS quarantine attributes intact.
 
 Fresh Homebrew installs and explicit `brew reinstall` select **MatrixScreenSaver**
 automatically. Upgrades preserve the current selection. Selection uses the app's existing helper
@@ -75,7 +71,7 @@ symlink is still rejected by the native artifact, but does not print the custom
 migration message. Use the same explicit `--force` command to replace it.
 The echo step narrowly declares the native target in `writable_paths` because
 Homebrew uses that declaration to grant guard read access under HOME; echo does
-not modify it. Only the staged bundle is passed to xattr. No sandbox disabling
+not modify it. No sandbox disabling
 or custom unsandboxed installer is used.
 
 ```bash
@@ -229,7 +225,7 @@ not access the actual defaults domain. HOME alone is not used as isolation.
 Native integration covers saver-only migration, old-name app migration and rollback,
 old/new archive names, dual install, conflict failure, forced migration, upgrade,
 reinstall, uninstall, fresh/reinstall selection attempts and selection failure fallback,
-quarantine removal, broken-symlink conflict/force semantics,
+quarantine preservation, broken-symlink conflict/force semantics,
 and developer-mode acceptance without legacy warnings on definition load or
 uninstall. Run workflow lint (for example `actionlint`) separately; never conceal
 unrelated style/audit failures with exclusions. Compatibility is verified against

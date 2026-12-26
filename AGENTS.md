@@ -32,7 +32,6 @@ This repository is hosted on GitHub. When relevant, assume GitHub-native feature
 | `MatrixScreenSaverOptions.swift` | Persisted options model and native **Options…** configure sheet                                |
 | `MatrixRendererLimits.swift`     | Shared numeric clamps/limits (Foundation-only, no AppKit/ScreenSaver dependency)               |
 | `NeoMessageScene.swift`          | "Neo" intro message state machine                                                              |
-| `CmdCaptureScene.swift`          | Runs a command in the background, captures its stdout, and reveals it before the trace program |
 | `Xorshift64.swift`               | Deterministic 64-bit RNG                                                                       |
 | `TerminalSupport.swift`          | Shared terminal-like types: `TerminalSize`, `TerminalColor`                                    |
 
@@ -48,7 +47,7 @@ This repository is hosted on GitHub. When relevant, assume GitHub-native feature
 | --------------------------------- | ----------------------------------------------------------------------------- |
 | `main.swift`                      | TAP harness entry point — `ok()` helper, orchestrates test files, prints plan |
 | `Xorshift64Tests.swift`           | Tests for `Xorshift64` RNG determinism                                        |
-| `CmdCaptureSceneTests.swift`      | Tests for `CmdCaptureScene` phases and `NeoMessageScene` name templating      |
+| `NeoMessageSceneTests.swift`      | Tests for `NeoMessageScene` name templating      |
 | `NativeMatrixRendererTests.swift` | Tests for renderer `seedOffset` default and per-display divergence            |
 
 ### Scripts
@@ -57,9 +56,9 @@ This repository is hosted on GitHub. When relevant, assume GitHub-native feature
 | -------------------------- | ---------------------------------------------------------------------------- |
 | `build.sh`                 | Builds `build/MatrixScreenSaver.saver` via `swiftc`                          |
 | `tests.sh`                 | Compiles and runs the TAP test suite via `swiftc` (no Xcode required)        |
-| `install.sh`               | Builds and installs to `~/Library/Screen Savers/`, kills `ScreenSaverEngine` |
+| `install.sh`               | Builds and installs only the saver to `~/Library/Screen Savers/` |
 | `preview.sh`               | Builds and launches the saver in the preview host for fast iteration         |
-| `Scripts/install-saver.sh` | Shared installer (strips quarantine, copies with `ditto`, verifies hash)     |
+| `Scripts/install-saver.sh` | Standalone installer (verifies signatures and preserves quarantine)     |
 
 ### CI — `.github/workflows/`
 
