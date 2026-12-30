@@ -37,6 +37,8 @@ final class MatrixScreenSaverView: ScreenSaverView {
     ])
 
     private var animationActive = false
+    /// Start of display sleep for an active saver or preview session.
+    private var displaySleepStart: TimeInterval?
     /// Whether the wallpaper host has suspended the framework timer while preserving renderer state.
     private var wallpaperAnimationPaused = false
 
@@ -148,6 +150,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
     /// Keeps the open Options sheet connected across renderer restarts, until dismissal.
     private var optionsSheetController: MatrixScreenSaverOptionsSheetController?
     private var hostWindowObservers: [NSObjectProtocol] = []
+    private var displayPowerObservers: [NSObjectProtocol] = []
     private var screenSaverLifecycleObservers: [NSObjectProtocol] = []
     private var showsWindowChrome: Bool { isPreview }
 
@@ -251,6 +254,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
 
     /// Starts the renderer and host lifecycle observers for an active saver session.
     override func startAnimation() {
+        displaySleepStart = nil
         super.startAnimation()
         animationActive = true
         firstHiddenFrameTime = 0
@@ -277,6 +281,26 @@ final class MatrixScreenSaverView: ScreenSaverView {
         #else
         startNativeRenderer(synchronize: !isPreview && Self.isRunningInScreenSaverEngine)
         #endif
+        if !isWallpaperHost, displaySeed != 0, CGDisplayIsAsleep(UInt32(displaySeed)) != 0 {
+            displayDidSleep()
+        }
+    }
+
+    /// Stops frame scheduling without discarding the scene or leaving its sync group.
+    private func displayDidSleep() {
+        guard animationActive, displaySleepStart == nil else { return }
+        displaySleepStart = Date.timeIntervalSinceReferenceDate
+        super.stopAnimation()
+    }
+
+    /// Excludes time spent asleep so the first frame continues at the configured rate.
+    private func displayDidWake() {
+        guard animationActive, let start = displaySleepStart else { return }
+        displaySleepStart = nil
+        firstHiddenFrameTime = 0
+        nativeRenderer.shiftTimeline(by: Date.timeIntervalSinceReferenceDate - start)
+        super.startAnimation()
+        needsDisplay = true
     }
 
     /// Starts coordinated standalone playback, or an immediate fallback after a lost producer.
@@ -313,6 +337,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
     override func stopAnimation() {
         let wasActive = animationActive
         animationActive = false
+        displaySleepStart = nil
         wallpaperAnimationPaused = false
         pendingSync = false
         pendingRestart = false
@@ -333,7 +358,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
 
     /// Advances the simulation and schedules redraws when the frame changed.
     override func animateOneFrame() {
-        guard animationActive && !wallpaperAnimationPaused else {
+        guard animationActive, displaySleepStart == nil, !wallpaperAnimationPaused else {
             return
         }
         guard isHostWindowVisibleForAnimation || (isWallpaperHost && rendersWallpaperWhileHidden)
@@ -465,6 +490,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
 
     /// Paints the full terminal-window scene for the current frame.
     override func draw(_ dirtyRect: NSRect) {
+        guard displaySleepStart == nil else { return }
         #if WALLPAPER
         if let image = sharedWallpaperImage ?? publishedWallpaperImage {
             NSGraphicsContext.current?.cgContext.draw(image, in: bounds)
@@ -620,7 +646,7 @@ final class MatrixScreenSaverView: ScreenSaverView {
                 guard let self, self.animationActive else {
                     return
                 }
-                if !window.isVisible && !self.isWallpaperHost {
+                if !window.isVisible && !self.isWallpaperHost && self.displaySleepStart == nil {
                     self.handleHostDetachment()
                 }
             },
@@ -653,10 +679,20 @@ final class MatrixScreenSaverView: ScreenSaverView {
         hostWindowObservers.removeAll(keepingCapacity: false)
     }
 
-    /// Starts observing distributed screen saver lifecycle notifications.
+    /// Observes saver lifecycle and display power outside the wallpaper host.
     private func updateScreenSaverLifecycleObservation() {
         stopObservingScreenSaverLifecycle()
         guard !isWallpaperHost else { return }
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        displayPowerObservers = [
+            workspace.addObserver(
+                forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.displayDidSleep() },
+            workspace.addObserver(
+                forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.displayDidWake() },
+        ]
 
         let center = DistributedNotificationCenter.default()
         screenSaverLifecycleObservers = [
@@ -683,11 +719,16 @@ final class MatrixScreenSaverView: ScreenSaverView {
         ]
     }
 
-    /// Removes the distributed screen saver lifecycle observers.
+    /// Removes display power and saver lifecycle observers.
     private func stopObservingScreenSaverLifecycle() {
         guard !screenSaverLifecycleObservers.isEmpty else {
             return
         }
+        let workspace = NSWorkspace.shared.notificationCenter
+        for observer in displayPowerObservers {
+            workspace.removeObserver(observer)
+        }
+        displayPowerObservers.removeAll()
         let center = DistributedNotificationCenter.default()
         for observer in screenSaverLifecycleObservers {
             center.removeObserver(observer)

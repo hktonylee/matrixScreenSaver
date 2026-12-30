@@ -143,17 +143,13 @@ final class NativeMatrixRenderer {
     }
 
     private struct LayerCell {
-        var scalar: UnicodeScalar = RenderCell.blankScalar
+        var isBlank = true
         var birth = 0
         var power = 0.0
         var decay = NativeMatrixRenderer.baseDecay
         var flags: UInt32 = 0
         var stage = 0.0
         var currentPower = 0.0
-
-        var isBlank: Bool {
-            scalar == RenderCell.blankScalar
-        }
     }
 
     private struct RainThread {
@@ -206,12 +202,12 @@ final class NativeMatrixRenderer {
             threads.append(thread)
         }
 
-        /// Advances each rain thread and stamps glyphs into every row it reaches.
+        /// Advances each rain thread and lights every row it reaches.
         /// - Parameters:
         ///   - now: Simulation step used as the new glyphs' birth time.
         ///   - fallSpeed: Movement to accrue for each existing thread this step.
-        ///   - glyphProvider: Supplies a glyph for each stamped cell.
-        mutating func stepThreads(now: Int, fallSpeed: Double, glyphProvider: () -> UnicodeScalar) {
+        ///   - onStamp: Receives the grid index of each newly lit position.
+        mutating func stepThreads(now: Int, fallSpeed: Double, onStamp: (Int) -> Void) {
             var writeIndex = 0
             var readIndex = 0
             while readIndex < threads.count {
@@ -242,7 +238,8 @@ final class NativeMatrixRenderer {
                     cell.power = threads[index].power
                     cell.decay = threads[index].decay
                     cell.flags = 0
-                    cell.scalar = glyphProvider()
+                    cell.isBlank = false
+                    onStamp(y * columns + x)
                     self[y, x] = cell
                     threads[index].movementBudget =
                         max(0, threads[index].movementBudget - stepInterval)
@@ -252,11 +249,8 @@ final class NativeMatrixRenderer {
             }
         }
 
-        /// Updates per-cell decay state and optional glyph corruption for the frame.
-        mutating func resolveLevels(
-            now: Int, errorRateModulo: Int, brightnessBasedChanges: Bool,
-            glyphProvider: () -> UnicodeScalar
-        ) {
+        /// Updates per-cell brightness and expires faded trails.
+        mutating func resolveLevels(now: Int) {
             guard columns > 0, rows > 0 else {
                 return
             }
@@ -271,18 +265,12 @@ final class NativeMatrixRenderer {
                 let age = now - content[index].birth
                 content[index].stage = 1.0 - (Double(age) / Double(content[index].decay))
                 if content[index].stage < 0.0 {
-                    content[index].scalar = RenderCell.blankScalar
+                    content[index].isBlank = true
                     index += 1
                     continue
                 }
 
                 content[index].currentPower = content[index].power * content[index].stage
-                let chance = NativeMatrixRenderer.changeProbability(
-                    modulo: errorRateModulo, power: content[index].currentPower,
-                    brightnessBasedChanges: brightnessBasedChanges)
-                if chance > 0 && Double.random(in: 0..<1) < chance {
-                    content[index].scalar = glyphProvider()
-                }
                 index += 1
             }
         }
@@ -463,6 +451,8 @@ final class NativeMatrixRenderer {
     }
 
     private var neoScene = NeoMessageScene()
+    /// Glyphs belong to screen positions, even between passes of different rain layers.
+    private var glyphByPosition: [UnicodeScalar] = []
     private var layers = [Layer(), Layer(), Layer()]
     private var renderCells: [RenderCell] = []
     private var stagingRenderCells: [RenderCell] = []
@@ -638,6 +628,7 @@ final class NativeMatrixRenderer {
     func resize(to size: TerminalSize) {
         columns = max(size.columns, 1)
         rows = max(size.rows, 1)
+        glyphByPosition = Array(repeating: RenderCell.blankScalar, count: columns * rows)
 
         renderCells = Array(repeating: RenderCell(), count: columns * rows)
         stagingRenderCells = Array(repeating: RenderCell(), count: columns * rows)
@@ -777,16 +768,18 @@ final class NativeMatrixRenderer {
 
         // Lines continue falling and stamping regardless; only spawning is gated
         let fallSpeed = configuration.rainFallSpeed
-        let modulo = errorRateModulo
         for index in layers.indices {
-            layers[index].stepThreads(now: now, fallSpeed: fallSpeed, glyphProvider: randomGlyph)
-            layers[index].resolveLevels(
-                now: now, errorRateModulo: modulo,
-                brightnessBasedChanges: configuration.brightnessBasedChanges,
-                glyphProvider: randomGlyph)
+            layers[index].stepThreads(now: now, fallSpeed: fallSpeed) { position in
+                // Keep the seeded stream sequence independent of which positions are occupied.
+                let glyph = randomGlyph()
+                if glyphByPosition[position] == RenderCell.blankScalar {
+                    glyphByPosition[position] = glyph
+                }
+            }
+            layers[index].resolveLevels(now: now)
         }
 
-        constructRenderContent()
+        constructRenderContent(changeModulo: errorRateModulo)
 
         // If winding down and all layers are empty, restart the scene sequence
         if !rainProducing && !configuration.rainRunForever {
@@ -1270,6 +1263,7 @@ final class NativeMatrixRenderer {
 
     /// Clears all render layers back to a blank state.
     private func resetLayers() {
+        glyphByPosition = Array(repeating: RenderCell.blankScalar, count: columns * rows)
         for index in layers.indices {
             layers[index].clear()
         }
@@ -1298,7 +1292,8 @@ final class NativeMatrixRenderer {
     }
 
     /// Rebuilds the composed render grid from the three simulation layers.
-    private func constructRenderContent() {
+    /// - Parameter changeModulo: Zero for redraws that do not advance the simulation.
+    private func constructRenderContent(changeModulo: Int = 0) {
         let cellCount = columns * rows
         if renderCells.count != cellCount {
             renderCells = Array(repeating: Self.blankRenderCell, count: cellCount)
@@ -1365,6 +1360,14 @@ final class NativeMatrixRenderer {
                     continue
                 }
 
+                // Overlapping streams contribute brightness but get only one change per step.
+                let chance = Self.changeProbability(
+                    modulo: changeModulo, power: currentPower,
+                    brightnessBasedChanges: configuration.brightnessBasedChanges)
+                if chance > 0 && Double.random(in: 0..<1) < chance {
+                    glyphByPosition[index] = randomGlyph()
+                }
+
                 var adjustedPower = currentPower
                 if twinkleAmount > 0 {
                     adjustedPower -=
@@ -1384,7 +1387,7 @@ final class NativeMatrixRenderer {
                 }
 
                 stagingRenderCells[index] = RenderCell(
-                    scalar: sourceCell.scalar,
+                    scalar: glyphByPosition[index],
                     foregroundLevel: level,
                     backgroundLevel: 0,
                     bold: (sourceCell.flags & Self.disableBoldFlag) == 0 && sourceCell.stage > 0.5

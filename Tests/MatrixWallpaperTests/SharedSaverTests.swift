@@ -313,8 +313,49 @@ func replaceOptionsText(_ field: NSTextField, with text: String) -> Bool {
     return true
 }
 
+/// Exercises display sleep without switching off the test machine's display.
+private func displaySleepTests() {
+    let frameRect = NSRect(x: 0, y: 0, width: 320, height: 180)
+    let window = NSWindow(contentRect: frameRect, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let view = MatrixScreenSaverView(frame: frameRect, isPreview: true)!
+    window.contentView = view
+    view.startAnimation()
+    var options = MatrixScreenSaverOptions()
+    options.neoMessageSceneEnabled = false
+    options.numberSceneEnabled = false
+    options.frameRate = 42
+    view.applyWallpaperOptions(options)
+    let renderer: NativeMatrixRenderer = stored("nativeRenderer", in: view)!
+    let workspace = NSWorkspace.shared.notificationCenter
+    let interval = view.animationTimeInterval
+    let frame: Int = stored("frameIndex", in: renderer)!
+    workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+    workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+    window.orderBack(nil)
+    wait(0.1)
+    view.animateOneFrame()
+    view.draw(view.bounds)
+    check(
+        !view.isAnimating && stored("frameIndex", in: renderer) == frame
+            && stored("hasLoggedFirstDraw", in: view) == false,
+        "Display sleep stops scheduling, queued simulation steps and drawing")
+    workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+    workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+    check(
+        view.isAnimating && view.animationTimeInterval == interval
+            && eventually { (stored("frameIndex", in: renderer) as Int? ?? 0) > frame },
+        "Display wake resumes the same rain at the configured frame rate")
+    workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+    view.stopAnimation()
+    workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+    check(!view.isAnimating, "Display wake leaves a stopped saver stopped")
+}
+
 /// Exercises the shared view and options controller through their hosting boundaries.
 func sharedSaverTests() {
+    displaySleepTests()
     liveOptionsTests()
     sliderDebounceTests()
     sliderLifecycleTests()

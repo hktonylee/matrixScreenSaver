@@ -444,6 +444,43 @@ private func rainFallSpeedTests() {
         beforeBoundary == [0] && visibleRows(minimum) == [0, 1],
         "Rain fall speed: at 0.1× a one-step stream stamps again after ten steps")
 
+    configuration.frameRate = 25
+    configuration.characters = "ABCDEFGH"
+    configuration.rainDensity = 1
+    let sparse = makeRenderer(speed: 1)
+    let initialGlyph = sparse[0, 0].scalar
+    for _ in 0..<60 { advanceTwoSteps(sparse) }
+    let faded = !sparse[0, 0].hasForeground
+    for _ in 0..<15 { advanceTwoSteps(sparse) }
+    ok(faded && sparse[0, 0].hasForeground && sparse[0, 0].scalar == initialGlyph,
+        "A new stream reveals the same character after the previous trail fades")
+
+    configuration.rainDensity = 300
+    let overlapping = makeRenderer(speed: 4)
+    let fixed = overlapping[0, 0].scalar
+    var stable = true
+    for _ in 0..<80 {
+        advanceTwoSteps(overlapping)
+        stable = stable && overlapping[0, 0].scalar == fixed
+    }
+    ok(stable && fixed != " " && visibleRows(overlapping).count == rows,
+        "Zero change rate pins glyphs while overlapping streams light successive rows")
+    var rapid = configuration
+    rapid.errorRate = 20
+    overlapping.updateConfiguration(rapid)
+    let unchangedOnRedraw = overlapping[0, 0].scalar == fixed
+    var changed = false
+    for _ in 0..<10 {
+        advanceTwoSteps(overlapping)
+        changed = changed || overlapping[0, 0].scalar != fixed
+    }
+    ok(unchangedOnRedraw && changed, "Only simulation steps change glyphs when the rate increases")
+
+    configuration.characters = "Z"
+    overlapping.updateConfiguration(configuration)
+    advanceTwoSteps(overlapping)
+    ok(overlapping[0, 0].scalar == "Z", "Changing the glyph pool clears pinned characters")
+
     configuration.frameRate = 60
     configuration.rainDensity = 4
     configuration.characters = "ABCDE"

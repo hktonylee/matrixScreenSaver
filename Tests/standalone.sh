@@ -4,7 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BINARY="$ROOT/build/MatrixScreenSaver.saver/Contents/MacOS/MatrixScreenSaver"
 
-imports="$(nm -u "$BINARY")"
+# Permit only the workspace symbols needed for display power notifications.
+imports="$(nm -u "$BINARY" | grep -Ev '^(_OBJC_CLASS_\$_NSWorkspace|_NSWorkspaceScreensDid(Sleep|Wake)Notification)$')"
 literals="$(strings -a "$BINARY")"
 libraries="$(otool -L "$BINARY")"
 
@@ -12,7 +13,7 @@ if grep -E '_(posix_spawn[^ ]*|exec[lv][^ ]*|fork|vfork|system|popen|openpty|for
   echo "Unexpected standalone import" >&2
   exit 1
 fi
-if grep -E 'CmdCapture|CmdSceneEnabled|CmdOutputHoldSeconds|CommandsRunInSequence|CommandsShuffleSequence|^Commands$|/bin/(ba|z)?sh|SharedWallpaperFrame|WallpaperFrameReader|https?://' <<< "$literals"; then
+if grep -E '^(openURL|openFile|openApplication|launchApplication|launchAppWithBundleIdentifier)|CmdCapture|CmdSceneEnabled|CmdOutputHoldSeconds|CommandsRunInSequence|CommandsShuffleSequence|^Commands$|/bin/(ba|z)?sh|SharedWallpaperFrame|WallpaperFrameReader|https?://' <<< "$literals"; then
   echo "Unexpected standalone capability" >&2
   exit 1
 fi
